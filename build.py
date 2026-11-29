@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Netlify: build static update portal from ZIPs in repository root."""
-import hashlib, json, re, shutil, stat, zipfile
+import hashlib, json, re, shutil, stat, zipfile, os
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -72,26 +73,35 @@ def main():
     if OUT.exists(): shutil.rmtree(OUT)
     OUT.mkdir(); (OUT/'packages').mkdir()
     shutil.copy2(ROOT/'index.html',OUT/'index.html')
-    releases=[]
+    releases=[]; apk_error=None
     for (_,label),p in versions:
         shutil.copy2(p,OUT/'packages'/p.name)
         apk=p.with_suffix('.apk')
         apk_info=None
         # Only mirror newest remote APK; older root APKs still work.
-        if not apk.is_file() and p==versions[0][1]:
-            remote=OUT/'packages'/apk.name
-            if fetch_release_apk(p,remote): apk=remote
-        if apk.is_file():
-            if not re.fullmatch(r'Proton_Preview[0-9]+_V[0-9]+(?:[._][0-9]+)*(?:_[A-Za-z0-9._-]+)?\.apk',apk.name): raise ValueError('Nome APK incompatível com atualizador Android')
-            if not 0<apk.stat().st_size<=MAX_TOTAL: raise ValueError('APK excede limites')
-            with zipfile.ZipFile(apk) as a:
-                if not {'AndroidManifest.xml','classes.dex'}.issubset(a.namelist()): raise ValueError('APK incompleto: '+apk.name)
-            if apk != OUT/'packages'/apk.name: shutil.copy2(apk,OUT/'packages'/apk.name)
-            apk_info={'name':apk.name,'size':apk.stat().st_size,'sha256':digest(apk),'url':'packages/'+quote(apk.name)}
+        try:
+            if not apk.is_file() and p==versions[0][1]:
+                remote=OUT/'packages'/apk.name
+                if fetch_release_apk(p,remote): apk=remote
+                else: apk_error='APK da versão mais recente não encontrado no GitHub Releases.'
+            if apk.is_file():
+                if not re.fullmatch(r'Proton_Preview[0-9]+_V[0-9]+(?:[._][0-9]+)*(?:_[A-Za-z0-9._-]+)?\.apk',apk.name): raise ValueError('Nome APK incompatível com atualizador Android')
+                if not 0<apk.stat().st_size<=MAX_TOTAL: raise ValueError('APK excede limites')
+                with zipfile.ZipFile(apk) as a:
+                    if not {'AndroidManifest.xml','classes.dex'}.issubset(a.namelist()): raise ValueError('APK incompleto: '+apk.name)
+                    if a.testzip() is not None: raise ValueError('APK corrompido')
+                if apk != OUT/'packages'/apk.name: shutil.copy2(apk,OUT/'packages'/apk.name)
+                apk_info={'name':apk.name,'size':apk.stat().st_size,'sha256':digest(apk),'url':'packages/'+quote(apk.name)}
+        except Exception as e:
+            (OUT/'packages'/p.with_suffix('.apk').name).unlink(missing_ok=True)
+            print('AVISO: falha ao espelhar APK '+p.name+': '+str(e),flush=True)
+            if p==versions[0][1]: apk_error='Falha ao espelhar APK: '+str(e)[:250]
         releases.append({'version':label,'name':p.name,'size':p.stat().st_size,'sha256':digest(p),'url':'packages/'+quote(p.name),'apk':apk_info})
     files=unpack(versions[0][1],OUT/'source')
     manifest={'schema':1,'repository':'https://github.com/wkaique266-hub/Protonengine','latest':releases[0],'versions':releases,'source':{'version':releases[0]['version'],'count':len(files),'size':sum(i['size'] for i in files),'files':files}}
+    manifest['build']={'commit':os.getenv('COMMIT_REF','local'),'published_at':datetime.now(timezone.utc).isoformat()}
+    if apk_error: manifest['apk_error']=apk_error
     (OUT/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding='utf-8')
-    (OUT/'_headers').write_text('/manifest.json\n  Cache-Control: no-cache\n/source/*\n  Content-Security-Policy: sandbox; default-src \'none\'\n  X-Content-Type-Options: nosniff\n/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n',encoding='utf-8')
+    (OUT/'_headers').write_text('/\n  Cache-Control: no-cache\n/index.html\n  Cache-Control: no-cache\n/manifest.json\n  Cache-Control: no-store\n/source/*\n  Content-Security-Policy: sandbox; default-src \'none\'\n  X-Content-Type-Options: nosniff\n/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n',encoding='utf-8')
     print(f"Publicado {releases[0]['version']}: {len(files)} arquivos; {len(releases)} versões.")
 if __name__=='__main__': main()
