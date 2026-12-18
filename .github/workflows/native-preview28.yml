@@ -1,0 +1,35 @@
+name: Proton Native Preview 28
+on:
+  push:
+    branches: [native-preview28-build]
+    paths: ['native-preview28/ready']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Restore source archive
+        run: |
+          cd native-preview28
+          cat part-* > source.zip
+          sha256sum -c sha256.txt
+          unzip -q source.zip
+      - name: Install Android tools
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Compile and sign APK
+        run: bash native-preview28/build.sh
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Proton-Preview28-Native-Test
+          path: out/Proton-Preview28-Native-Test.apk
+          if-no-files-found: error
