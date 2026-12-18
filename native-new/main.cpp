@@ -18,6 +18,17 @@
 #include <vector>
 #include <zlib.h>
 #include "font_atlas.h"
+#include "proton_json.h"
+#include "proton_io.h"
+#include <memory>
+#include <set>
+#include <sstream>
+#ifdef __ANDROID__
+#include <android/asset_manager.h>
+#include <android/imagedecoder.h>
+#include <android/bitmap.h>
+#include <jni.h>
+#endif
 
 namespace proton {
 constexpr float PI=3.14159265358979f;
@@ -40,7 +51,7 @@ M rotate(V3 d){
  M a=M::identity(),b=a,c=a;
  a.m[5]=a.m[10]=cosf(x);a.m[6]=sinf(x);a.m[9]=-sinf(x);
  b.m[0]=b.m[10]=cosf(y);b.m[2]=-sinf(y);b.m[8]=sinf(y);
- c.m[0]=c.m[5]=cosf(z);c.m[1]=sinf(z);c.m[4]=-sinf(z);return c*b*a;
+ c.m[0]=c.m[5]=cosf(z);c.m[1]=sinf(z);c.m[4]=-sinf(z);return a*b*c;
 }
 M perspective(float aspect){M m;float f=1.f/tanf(48.f*PI/360.f);m.m[0]=f/aspect;m.m[5]=f;m.m[10]=-1.001f;m.m[11]=-1;m.m[14]=-.2001f;return m;}
 M lookAt(V3 eye,V3 target){
@@ -51,7 +62,7 @@ M lookAt(V3 eye,V3 target){
 M ortho(float w,float h){M m=M::identity();m.m[0]=2/w;m.m[5]=-2/h;m.m[12]=-1;m.m[13]=1;return m;}
 struct C{float r,g,b,a;C shade(float f)const{return{r*f,g*f,b*f,a};}};
 C rgb(unsigned c){return{((c>>16)&255)/255.f,((c>>8)&255)/255.f,(c&255)/255.f,1};}
-const C BG=rgb(0x1c1e21),PANEL=rgb(0x292c30),BORDER=rgb(0x17191b),TEXT=rgb(0xe4e7eb),MUTED=rgb(0x9a9fa8),ACC=rgb(0x76b5f7),FIELD=rgb(0x202226),HEADER=rgb(0x23262a),HOVER=rgb(0x35393f),SEL=rgb(0x254c72),WHITE=rgb(0xffffff);
+const C BG=rgb(0x141414),PANEL=rgb(0x1b1b1b),BORDER=rgb(0x303030),TEXT=rgb(0xebebeb),MUTED=rgb(0xa0a0a0),ACC=rgb(0xa68cff),FIELD=rgb(0x141414),HEADER=rgb(0x202020),HOVER=rgb(0x272727),SEL=rgb(0x3d3369),WHITE=rgb(0xffffff);
 const C axisColor[]={rgb(0xef8585),rgb(0x87d29a),rgb(0x8fb6ee)};
 struct Vertex{float x,y,z,r,g,b,a,u,v,tex;};
 struct R{float x,y,w,h;bool inside(float a,float b)const{return a>=x&&a<x+w&&b>=y&&b<y+h;}};
@@ -65,7 +76,7 @@ struct Gfx{
  }
  bool init(){
   const char*vs="attribute vec3 p;attribute vec4 color;attribute vec2 tcoord;attribute float useTex;uniform mat4 m;varying vec4 c;varying vec2 t;varying float use;void main(){gl_Position=m*vec4(p,1.);c=color;t=tcoord;use=useTex;}";
-  const char*fs="precision mediump float;varying vec4 c;varying vec2 t;varying float use;uniform sampler2D font;void main(){gl_FragColor=vec4(c.rgb,c.a*mix(1.0,texture2D(font,t).a,use));}";
+  const char*fs="precision mediump float;varying vec4 c;varying vec2 t;varying float use;uniform sampler2D font;void main(){vec4 s=texture2D(font,t);gl_FragColor=use>1.5?c*s:vec4(c.rgb,c.a*mix(1.0,s.a,use));}";
   GLuint a=shader(GL_VERTEX_SHADER,vs),b=shader(GL_FRAGMENT_SHADER,fs);if(!a||!b){if(a)glDeleteShader(a);if(b)glDeleteShader(b);return false;}
   prog=glCreateProgram();glAttachShader(prog,a);glAttachShader(prog,b);glLinkProgram(prog);glDeleteShader(a);glDeleteShader(b);
   GLint ok=0;glGetProgramiv(prog,GL_LINK_STATUS,&ok);if(!ok)return false;
@@ -81,8 +92,8 @@ struct Gfx{
  }
  void reset(){if(vbo)glDeleteBuffers(1,&vbo);if(atlas)glDeleteTextures(1,&atlas);if(prog)glDeleteProgram(prog);vbo=prog=atlas=0;ui.clear();}
  static void point(std::vector<Vertex>&v,V3 p,C c){v.push_back({p.x,p.y,p.z,c.r,c.g,c.b,c.a,0,0,0});}
- void draw(const std::vector<Vertex>&v,const M&m,GLenum mode=GL_TRIANGLES){
-  if(v.empty()||!prog)return;glUseProgram(prog);glUniformMatrix4fv(matrix,1,GL_FALSE,m.m);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,atlas);glUniform1i(sampler,0);glBindBuffer(GL_ARRAY_BUFFER,vbo);
+ void draw(const std::vector<Vertex>&v,const M&m,GLenum mode=GL_TRIANGLES,GLuint texture=0){
+  if(v.empty()||!prog)return;glUseProgram(prog);glUniformMatrix4fv(matrix,1,GL_FALSE,m.m);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,texture?texture:atlas);glUniform1i(sampler,0);glBindBuffer(GL_ARRAY_BUFFER,vbo);
   glBufferData(GL_ARRAY_BUFFER,v.size()*sizeof(Vertex),v.data(),GL_STREAM_DRAW);
   glEnableVertexAttribArray(pos);glEnableVertexAttribArray(col);glEnableVertexAttribArray(uv);glEnableVertexAttribArray(tex);
   glVertexAttribPointer(pos,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),nullptr);glVertexAttribPointer(col,4,GL_FLOAT,GL_FALSE,sizeof(Vertex),(void*)12);glVertexAttribPointer(uv,2,GL_FLOAT,GL_FALSE,sizeof(Vertex),(void*)28);glVertexAttribPointer(tex,1,GL_FLOAT,GL_FALSE,sizeof(Vertex),(void*)36);glDrawArrays(mode,0,(GLsizei)v.size());
@@ -133,14 +144,13 @@ struct Gfx{
   else if(k==21){l(2,11,7,6);l(7,6,13,6);l(13,6,18,11);l(18,11,13,16);l(13,16,7,16);l(7,16,2,11);circle(x+10*s,y+11*s,2.5*s,c);} // eye
   else if(k==22){l(4,4,16,18);l(2,11,7,6);l(7,6,13,6);l(13,6,18,11);l(18,11,13,16);l(13,16,7,16);l(7,16,2,11);} // eye hidden
  }
- void button(R r,const std::string&s,bool selected=false,int ic=-1){round(r,4,selected?SEL:HOVER);border(r,selected?rgb(0x4678a8):BORDER);if(ic>=0){float tw=textWidth(s,16);float x=r.x+(r.w-tw-27)/2;icon(x,r.y+(r.h-22)/2,ic,selected?ACC:TEXT,.95f);text(x+26,r.y+(r.h-16)/2,s,16,selected?WHITE:TEXT);}else center(r,s,16,selected?WHITE:TEXT);}
+ void button(R r,const std::string&s,bool selected=false,int ic=-1){round(r,4,selected?SEL:HOVER);border(r,selected?rgb(0x7256ad):BORDER);if(ic>=0){float tw=textWidth(s,16);float x=r.x+(r.w-tw-27)/2;icon(x,r.y+(r.h-22)/2,ic,selected?ACC:TEXT,.95f);text(x+26,r.y+(r.h-16)/2,s,16,selected?WHITE:TEXT);}else center(r,s,16,selected?WHITE:TEXT);}
  void iconButton(R r,int ic,bool active=false,C c=TEXT){round(r,4,active?SEL:HOVER);border(r,active?ACC:BORDER);icon(r.x+(r.w-20)/2,r.y+(r.h-22)/2,ic,active?ACC:c);}
  void flush(float w,float h){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);draw(ui,ortho(w,h));glDisable(GL_BLEND);ui.clear();}
 };
-struct Obj{int id=0,kind=0,color=0;V3 p{0,.5f,0},rot{},s{1,1,1};float velocity=0;bool visible=true,dynamic=true;};
-const char* kindNames[]={"Cubo","Esfera","Plano","Pirâmide"};
-const C colors[]={rgb(0x819ab9),rgb(0xe5a262),rgb(0x91bb8b),rgb(0xb69dd9),rgb(0xd6d9de),rgb(0x575e66)};
-constexpr int maxObjs=48,maxProjects=12;
+#include "proton_gltf.h"
+#include "proton_scene.h"
+constexpr int maxObjs=1024,maxProjects=24;
 struct Project{int number;std::string name;int objects;};
 struct Snapshot{std::vector<Obj> data;int nextId,selected;};
 struct App{
@@ -149,27 +159,58 @@ struct App{
  std::vector<Obj> objects,backup;std::vector<Project> projects;int selected=-1,nextId=1,project=0,mode=0,scroll=0,bottomTab=0,dragGroup=-1,dragAxis=-1,gizmoAxis=-1;bool showGizmo=true,editStarted=false;V3 focus{0,.55f,0};std::vector<Snapshot> undoStack,redoStack;std::vector<std::string> logs;
  float yaw=42,pitch=26,dist=9,touchX=0,touchY=0,lastX=0,lastY=0,pinch=0;bool drag=false,inViewport=false;
  double now=0,lastFrame=0;std::string notice;double noticeUntil=0;R view{},left{},right{},bottom{};
- std::string dir;
- explicit App(ANativeActivity*act):a(act),dir(act->internalDataPath?act->internalDataPath:""){objects.reserve(maxObjs);readProjects();}
- std::string path(int n){return dir+"/proton-"+std::to_string(n)+".scene";}
- std::string projectName(int n){return "Projeto "+(n<10?std::string("0"):std::string())+std::to_string(n);}
- void readProjects(){projects.clear();for(int n=1;n<=maxProjects;n++){FILE*f=fopen(path(n).c_str(),"r");if(!f)continue;char magic[16]{};int count=0,id=1;if(fscanf(f,"%15s %d %d",magic,&count,&id)==3&&(!strcmp(magic,"PROTON1")||!strcmp(magic,"PROTON2"))&&count>=0&&count<=maxObjs)projects.push_back({n,projectName(n),count});fclose(f);}}
- bool save(){if(project==0||playing)return false;std::string p=path(project),tmp=p+".tmp";FILE*f=fopen(tmp.c_str(),"w");if(!f)return false;
-  bool ok=fprintf(f,"PROTON2 %zu %d\n",objects.size(),nextId)>0;
-  for(const auto&o:objects)ok=ok&&fprintf(f,"%d %d %d %.6g %.6g %.6g %.6g %.6g %.6g %.6g %.6g %.6g %d %d\n",o.id,o.kind,o.color,o.p.x,o.p.y,o.p.z,o.rot.x,o.rot.y,o.rot.z,o.s.x,o.s.y,o.s.z,int(o.visible),int(o.dynamic))>0;
-  if(fclose(f)!=0)ok=false;if(!ok||rename(tmp.c_str(),p.c_str())!=0){remove(tmp.c_str());return false;}dirty=false;return true;
+ std::string dir;J sceneRoot=J::object(),worldRoot=J::object();std::vector<std::string> catalog,imports;int assetPage=0,primPage=0,importPage=0,homePage=0,inspectorTab=0;bool importing=false;float physicsAccum=0,playTime=0;std::map<std::string,std::unique_ptr<GLModel>> models;std::map<std::string,GLuint> thumbs;std::vector<std::pair<R,GLuint>> uiImages;
+ explicit App(ANativeActivity*act):a(act),dir(act->internalDataPath?act->internalDataPath:""){objects.reserve(maxObjs);readProjects();readCatalog();}
+ std::string projectDir(int n){return dir+"/project-"+std::to_string(n);}
+ std::string path(int n){return projectDir(n)+"/scene.json";}
+ std::string worldPath(int n){return projectDir(n)+"/assets/world.json";}
+ std::string projectName(int n){auto b=pio::read(projectDir(n)+"/.name",1024);return b.empty()?"Projeto "+std::to_string(n):pio::asString(b);}
+ pio::Bytes asset(const std::string&name){
+#ifdef __ANDROID__
+  if(!pio::safePath(name))return {};AAsset*f=AAssetManager_open(a->assetManager,name.c_str(),AASSET_MODE_STREAMING);if(!f)return {};auto n=AAsset_getLength(f);if(n<=0||n>64*1024*1024){AAsset_close(f);return {};}pio::Bytes b(n);size_t pos=0;while(pos<b.size()){int k=AAsset_read(f,b.data()+pos,b.size()-pos);if(k<=0)break;pos+=k;}AAsset_close(f);if(pos!=b.size())return {};return b;
+#else
+  return pio::read("faithful/original/prengine/assets/"+name);
+#endif
  }
- void load(int n){
-  std::vector<Obj> data;FILE*f=fopen(path(n).c_str(),"r");if(!f){message("Falha ao abrir");return;}int count=0,ni=1;
-  char magic[16]{};bool ok=fscanf(f,"%15s %d %d",magic,&count,&ni)==3&&(!strcmp(magic,"PROTON1")||!strcmp(magic,"PROTON2"))&&count>=0&&count<=maxObjs&&ni>=1&&ni<1000000;
-  for(int i=0;ok&&i<count;i++){Obj o;ok=fscanf(f,"%d %d %d %f %f %f %f %f %f %f %f %f",&o.id,&o.kind,&o.color,&o.p.x,&o.p.y,&o.p.z,&o.rot.x,&o.rot.y,&o.rot.z,&o.s.x,&o.s.y,&o.s.z)==12&&o.kind>=0&&o.kind<4&&o.color>=0&&o.color<6&&o.id>0;float vals[]={o.p.x,o.p.y,o.p.z,o.rot.x,o.rot.y,o.rot.z,o.s.x,o.s.y,o.s.z};for(float v:vals)if(!std::isfinite(v)||fabsf(v)>10000)ok=false;if(ok&&!strcmp(magic,"PROTON2")){int vis,dyn;ok=fscanf(f,"%d %d",&vis,&dyn)==2&&(vis==0||vis==1)&&(dyn==0||dyn==1);if(ok){o.visible=vis;o.dynamic=dyn;}}else o.dynamic=o.kind!=2;if(ok&&o.s.x>0&&o.s.y>0&&o.s.z>0)data.push_back(o);else ok=false;}
-  fclose(f);if(!ok){message("Cena invalida");return;}objects=std::move(data);nextId=ni;project=n;selected=objects.empty()?-1:0;for(int j=0;j<(int)objects.size();j++)if(objects[j].kind!=2){selected=j;break;}home=false;dirty=false;playing=false;scroll=0;yaw=42;pitch=26;dist=9;focus={0,.55f,0};undoStack.clear();redoStack.clear();
+ void readCatalog(){auto b=asset("proton-model-catalog.txt");std::istringstream f(pio::asString(b));std::string s;while(std::getline(f,s))if(pio::safePath(s)&&s.size()>4&&s.substr(s.size()-4)==".glb")catalog.push_back(s);
+#ifndef __ANDROID__
+  if(catalog.empty()){std::error_code ec;for(auto&i:std::filesystem::recursive_directory_iterator("faithful/original/prengine/assets/proton-models",ec))if(i.path().extension()==".glb")catalog.push_back(i.path().lexically_relative("faithful/original/prengine/assets").generic_string());}
+#endif
+  std::sort(catalog.begin(),catalog.end());}
+ std::string baseName(std::string p){return std::filesystem::path(p).stem().string();}
+ std::string shortName(std::string s,size_t n){if(s.size()<=n)return s;size_t k=n;while(k>0&&(static_cast<unsigned char>(s[k])&0xc0)==0x80)k--;return s.substr(0,k)+"...";}
+ GLModel* getModel(const std::string&p){if(p.empty()||!pio::safePath(p))return nullptr;auto it=models.find(p);if(it!=models.end())return it->second.get();if(models.size()>=24){auto i=models.begin();if(i->second)i->second->release();models.erase(i);}try{auto b=pio::read(projectDir(project)+"/assets/"+p);if(b.empty())b=pio::read(projectDir(project)+"/"+p);if(b.empty())b=asset(p);if(b.empty())for(auto&x:catalog)if(baseName(x)==baseName(p)){b=asset(x);break;}if(b.empty())throw std::runtime_error("Modelo não encontrado");auto m=std::make_unique<GLModel>(GLModel::load(b));if(!m->valid)throw std::runtime_error("Modelo vazio");auto*result=m.get();models[p]=std::move(m);return result;}catch(const std::exception&e){models[p]=nullptr;log(shortName(baseName(p),30)+": "+e.what());return nullptr;}}
+ GLuint thumbnail(const std::string&name){auto it=thumbs.find(name);if(it!=thumbs.end())return it->second;GLuint t=0;
+#ifdef __ANDROID__
+  auto bytes=asset(name);AImageDecoder*d=nullptr;if(!bytes.empty()&&AImageDecoder_createFromBuffer(bytes.data(),bytes.size(),&d)==ANDROID_IMAGE_DECODER_SUCCESS){auto*info=AImageDecoder_getHeaderInfo(d);int w=AImageDecoderHeaderInfo_getWidth(info),h=AImageDecoderHeaderInfo_getHeight(info);if(w>0&&h>0&&w<=4096&&h<=4096){float f=std::min(1.f,192.f/std::max(w,h));w=std::max(1,int(w*f));h=std::max(1,int(h*f));if(AImageDecoder_setTargetSize(d,w,h)==ANDROID_IMAGE_DECODER_SUCCESS&&AImageDecoder_setAndroidBitmapFormat(d,ANDROID_BITMAP_FORMAT_RGBA_8888)==ANDROID_IMAGE_DECODER_SUCCESS){size_t stride=AImageDecoder_getMinimumStride(d);std::vector<unsigned char> pix(stride*h);if(stride==size_t(w)*4&&AImageDecoder_decodeImage(d,pix.data(),stride,pix.size())==ANDROID_IMAGE_DECODER_SUCCESS){glGenTextures(1,&t);glBindTexture(GL_TEXTURE_2D,t);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,pix.data());glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);}}}AImageDecoder_delete(d);}
+#endif
+  thumbs[name]=t;return t;}
+ void image(R r,const std::string&name){GLuint t=thumbnail(name);if(t)uiImages.push_back({r,t});}
+ void drawImages(){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);for(auto&pair:uiImages){R r=pair.first;auto add=[&](float x,float y,float u,float v,std::vector<Vertex>&b){b.push_back({x,y,0,1,1,1,1,u,v,2});};std::vector<Vertex>b;add(r.x,r.y,0,0,b);add(r.x+r.w,r.y,1,0,b);add(r.x+r.w,r.y+r.h,1,1,b);add(r.x,r.y,0,0,b);add(r.x+r.w,r.y+r.h,1,1,b);add(r.x,r.y+r.h,0,1,b);g.draw(b,ortho(W,H),GL_TRIANGLES,pair.second);}glDisable(GL_BLEND);uiImages.clear();}
+ void clearModels(){for(auto&v:models)if(v.second)v.second->release();models.clear();}
+ bool readRoots(int n,J&sc,J&wo){try{auto a=pio::read(path(n),16*1024*1024),b=pio::read(worldPath(n),16*1024*1024);if(a.empty())a=pio::read(projectDir(n)+"/scene.backup.json",16*1024*1024);sc=J::object();wo=J::object();if(!a.empty())try{sc=pj::parse(pio::asString(a));}catch(...){auto q=pio::read(projectDir(n)+"/scene.backup.json",16*1024*1024);if(!q.empty())sc=pj::parse(pio::asString(q));}if(!b.empty())try{wo=pj::parse(pio::asString(b));}catch(...){}if(wo.get("objects").t!=J::Arr){wo=sc;wo["world"]=true;wo["name"]="World";if(wo.get("ui").t==J::Null)wo["ui"]=J::array();}if(sc.get("objects").t!=J::Arr)sc=wo;return wo.get("objects").t==J::Arr&&wo.get("objects").a.size()<=maxObjs;}catch(...){return false;}}
+ void readProjects(){projects.clear();for(int n=1;n<=maxProjects;n++){J sc,wo;if(readRoots(n,sc,wo))projects.push_back({n,projectName(n),int(wo.get("objects").a.size())});}}
+ bool save(){if(project==0||playing)return false;J arr=J::array();for(auto&o:objects)arr.a.push_back(objectJson(o));sceneRoot["version"]=1;sceneRoot["objects"]=arr;worldRoot["objects"]=arr;worldRoot["world"]=true;if(worldRoot.get("name").t==J::Null)worldRoot["name"]="World";if(worldRoot.get("ui").t==J::Null)worldRoot["ui"]=J::array();auto old=pio::read(path(project),16*1024*1024);if(!old.empty())pio::write(projectDir(project)+"/scene.backup.json",old);if(!pio::atomic(path(project),pj::dump(sceneRoot))||!pio::atomic(worldPath(project),pj::dump(worldRoot)))return false;dirty=false;return true;}
+ void load(int n){J sc,wo;if(!readRoots(n,sc,wo)){message("Cena inválida");return;}clearModels();sceneRoot=std::move(sc);worldRoot=std::move(wo);objects.clear();nextId=1;std::set<std::string> ids;for(auto&v:worldRoot.get("objects").a){if(v.t!=J::Obj)continue;Obj o=readObject(v,nextId++);if(o.uid.empty()||ids.count(o.uid))o.uid="native-"+std::to_string(o.id)+"-"+std::to_string(n);ids.insert(o.uid);objects.push_back(std::move(o));}project=n;selected=objects.empty()?-1:0;for(int j=0;j<(int)objects.size();j++)if(objects[j].kind!=2&&objects[j].kind!=8){selected=j;break;}home=false;dirty=false;playing=false;scroll=0;inspectorTab=0;yaw=42;pitch=26;dist=9;focus=selected>=0?objects[selected].p:V3{0,.55f,0};undoStack.clear();redoStack.clear();}
+ int freeSlot(){for(int n=1;n<=maxProjects;n++)if(!std::filesystem::exists(projectDir(n)))return n;return 0;}
+ std::string makeUid(){std::string uid;do{timespec t{};clock_gettime(CLOCK_REALTIME,&t);uid="native-"+std::to_string(t.tv_sec)+"-"+std::to_string(t.tv_nsec)+"-"+std::to_string(nextId);}while(std::any_of(objects.begin(),objects.end(),[&](const Obj&o){return o.uid==uid;}));return uid;}
+ void create(){int n=freeSlot();if(!n){message("Limite de projetos");return;}clearModels();project=n;objects.clear();sceneRoot=J::object();worldRoot=J::object();nextId=1;home=false;playing=false;scroll=0;mode=0;inspectorTab=0;yaw=42;pitch=26;dist=9;focus={0,.55f,0};undoStack.clear();redoStack.clear();add(2);objects.back().s={10,1,10};objects.back().name="Floor";objects.back().physics="static";objects.back().collision="auto";objects.back().color=5;add(8);objects.back().name="Directional Light";objects.back().p={0,4,-2};objects.back().rot={45,-35,0};add(7);objects.back().name="Main Camera";objects.back().p={0,2.5f,5};objects.back().rot={-12,0,0};add(0);objects.back().name="Cubo";objects.back().p={0,.5,0};objects.back().physics="dynamic";objects.back().dynamic=true;objects.back().collision="auto";dirty=true;undoStack.clear();redoStack.clear();message(save()?"Projeto criado":"Erro ao salvar");}
+ void add(int k){if(objects.size()>=maxObjs){message("Limite de objetos");return;}checkpoint();Obj o;o.id=nextId++;o.uid=makeUid();o.kind=k;o.type=kindTypes[k];o.name=std::string(kindNames[k])+" "+std::to_string(o.id);o.color=k==2?5:k%5;o.p={0,k==2?0.f:k==4?1.f:.5f,0};o.p.x=k==2?0.f:float(objects.size()%4)*.65f;objects.push_back(std::move(o));selected=(int)objects.size()-1;scroll=std::max(0,selected-visibleRows()+1);dirty=true;log(std::string(kindNames[k])+" adicionado");}
+ void addModel(const std::string&assetPath){if(objects.size()>=maxObjs)return;auto data=asset(assetPath);if(data.empty()){message("Modelo indisponível");return;}std::string name=baseName(assetPath),rel="models/Loja/"+name+"/"+name+".glb";if(!pio::safePath(rel)||!pio::write(projectDir(project)+"/assets/"+rel,data)){message("Falha ao copiar modelo");return;}auto*m=getModel(rel);if(!m){message("GLB não suportado");return;}add(11);auto&o=objects.back();o.name=name;o.modelPath=rel;o.color=4;o.tint=WHITE;o.tintCustom=true;o.half=(m->mx-m->mn)*.5f;o.center=(m->mx+m->mn)*.5f;o.p.y=-m->mn.y;o.raw["animationNames"]=J::array();for(auto&c:m->clips)o.raw["animationNames"].a.emplace_back(c.name);o.animPlay=!m->clips.empty();if(!m->clips.empty())o.animClip=0;message(name+" importado");}
+ std::string downloadDir(){return "/sdcard/Download";}
+ void storagePermission(){
+#ifdef __ANDROID__
+  JNIEnv*e=a->env;if(!e)return;jclass env=e->FindClass("android/os/Environment");jmethodID check=env?e->GetStaticMethodID(env,"isExternalStorageManager","()Z"):nullptr;if(check&&e->CallStaticBooleanMethod(env,check)){e->DeleteLocalRef(env);return;}if(env)e->DeleteLocalRef(env);
+  jclass uri=e->FindClass("android/net/Uri"),it=e->FindClass("android/content/Intent"),act=e->GetObjectClass(a->clazz);if(!uri||!it||!act)return;jmethodID parse=e->GetStaticMethodID(uri,"parse","(Ljava/lang/String;)Landroid/net/Uri;"),ctor=e->GetMethodID(it,"<init>","(Ljava/lang/String;Landroid/net/Uri;)V"),start=e->GetMethodID(act,"startActivity","(Landroid/content/Intent;)V");if(parse&&ctor&&start){jstring pkg=e->NewStringUTF("package:com.protonengine.nativecpp.engine");jobject u=e->CallStaticObjectMethod(uri,parse,pkg);jstring action=e->NewStringUTF("android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION");jobject intent=e->NewObject(it,ctor,action,u);if(intent)e->CallVoidMethod(a->clazz,start,intent);if(e->ExceptionCheck())e->ExceptionClear();if(intent)e->DeleteLocalRef(intent);if(u)e->DeleteLocalRef(u);e->DeleteLocalRef(action);e->DeleteLocalRef(pkg);}e->DeleteLocalRef(uri);e->DeleteLocalRef(it);e->DeleteLocalRef(act);
+#endif
  }
- void create(){int n=1;for(;n<=maxProjects;n++){bool found=false;for(auto&p:projects)if(p.number==n)found=true;if(!found)break;}if(n>maxProjects){message("Limite de projetos");return;}
-  project=n;objects.clear();nextId=1;home=false;playing=false;scroll=0;mode=0;yaw=42;pitch=26;dist=9;focus={0,.55f,0};undoStack.clear();redoStack.clear();add(2);objects.back().s={8,1,8};objects.back().dynamic=false;objects.back().color=5;add(0);objects.back().color=0;objects.back().p.x=0;selected=(int)objects.size()-1;dirty=true;undoStack.clear();redoStack.clear();
-  if(save())message("Projeto criado");else message("Erro ao salvar");
- }
- void add(int k){if(objects.size()>=maxObjs){message("Limite de objetos");return;}checkpoint();Obj o;o.id=nextId++;o.kind=k;o.dynamic=k!=2;o.color=k==2?5:k%5;o.p={0,k==2?0.f:.5f,0};o.p.x=k==2?0.f:float(objects.size()%4)*.65f;objects.push_back(o);selected=(int)objects.size()-1;scroll=std::max(0,selected-visibleRows()+1);dirty=true;log(std::string(kindNames[k])+" adicionado");}
+ void scanImports(){imports.clear();std::error_code ec;auto scan=[&](const std::string&folder){for(auto i=std::filesystem::directory_iterator(folder,ec);!ec&&i!=std::filesystem::directory_iterator();i.increment(ec)){if(!i->is_regular_file()||i->is_symlink())continue;auto ext=i->path().extension().string();std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return std::tolower(c);});if(ext==".zip"||ext==".json")imports.push_back(i->path().string());}ec.clear();};scan(downloadDir());
+#ifdef __ANDROID__
+  if(a->externalDataPath)scan(a->externalDataPath);
+#endif
+  std::sort(imports.begin(),imports.end());importPage=0;}
+ void importProject(const std::string&file){int n=freeSlot();if(!n){message("Limite de projetos");return;}auto dst=projectDir(n);try{auto data=pio::read(file,160*1024*1024);if(data.empty())throw std::runtime_error("Arquivo vazio ou muito grande");if(std::filesystem::path(file).extension()==".zip"||std::filesystem::path(file).extension()==".ZIP"){pio::Zip zip(std::move(data));std::string prefix;bool found=false;size_t best=9999;for(auto&e:zip.entries){auto p=e.name;std::string suffix="scene.json";if(p.size()>=suffix.size()&&p.compare(p.size()-suffix.size(),suffix.size(),suffix)==0&&(p.size()==suffix.size()||p[p.size()-suffix.size()-1]=='/')){auto a=p.substr(0,p.size()-suffix.size());if(a.size()<best){prefix=a;best=a.size();found=true;}}}if(!found)for(auto&e:zip.entries){std::string suf="assets/world.json";if(e.name.size()>=suf.size()&&e.name.compare(e.name.size()-suf.size(),suf.size(),suf)==0){prefix=e.name.substr(0,e.name.size()-suf.size());found=true;break;}}if(!found)throw std::runtime_error("ZIP sem scene.json ou world.json");for(auto&e:zip.entries){if(e.name.compare(0,prefix.size(),prefix)!=0)continue;auto rel=e.name.substr(prefix.size());if(!pio::safePath(rel)||rel==".name")continue;if(!pio::write(dst+"/"+rel,zip.get(e)))throw std::runtime_error("Erro na extração");}}else{auto j=pj::parse(pio::asString(data));if(j.get("objects").t!=J::Arr)throw std::runtime_error("JSON sem objetos");if(!pio::write(dst+"/scene.json",data))throw std::runtime_error("Falha ao importar");}J sc,wo;if(!readRoots(n,sc,wo))throw std::runtime_error("Cena inválida ou acima de 1024 objetos");pio::atomic(dst+"/.name",shortName(baseName(file),48));importing=false;load(n);dirty=true;if(save())message("Projeto importado");else message("Importado, falha ao salvar");}catch(const std::exception&e){std::error_code ec;std::filesystem::remove_all(dst,ec);message(e.what());}}
+ void exportProject(){if(!save()){message("Salve a cena primeiro");return;}std::string dest=downloadDir()+"/Proton-Projeto-"+std::to_string(project)+"-"+std::to_string(time(nullptr))+".zip";if(pio::zipDirectory(projectDir(project),dest))message("ZIP salvo em Downloads");else message("Permita acesso aos arquivos para exportar");}
  Obj*sel(){return selected>=0&&selected<(int)objects.size()?&objects[selected]:nullptr;}
  void log(const std::string&s){if(logs.size()>=40)logs.erase(logs.begin());logs.push_back(s);}
  void checkpoint(){undoStack.push_back({objects,nextId,selected});if(undoStack.size()>24)undoStack.erase(undoStack.begin());redoStack.clear();}
@@ -185,17 +226,19 @@ struct App{
   if(surface==EGL_NO_SURFACE||context==EGL_NO_CONTEXT||!eglMakeCurrent(display,surface,surface,context))return false;
   eglSwapInterval(display,1);ready=g.init();return ready;
  }
- void teardown(){if(display!=EGL_NO_DISPLAY){if(context!=EGL_NO_CONTEXT&&surface!=EGL_NO_SURFACE&&eglMakeCurrent(display,surface,surface,context))g.reset();eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);if(context!=EGL_NO_CONTEXT)eglDestroyContext(display,context);if(surface!=EGL_NO_SURFACE)eglDestroySurface(display,surface);eglTerminate(display);}display=EGL_NO_DISPLAY;surface=EGL_NO_SURFACE;context=EGL_NO_CONTEXT;ready=false;win=nullptr;g.prog=g.vbo=g.atlas=0;}
+ void teardown(){if(display!=EGL_NO_DISPLAY){if(context!=EGL_NO_CONTEXT&&surface!=EGL_NO_SURFACE&&eglMakeCurrent(display,surface,surface,context)){clearModels();for(auto&x:thumbs)if(x.second)glDeleteTextures(1,&x.second);thumbs.clear();g.reset();}eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);if(context!=EGL_NO_CONTEXT)eglDestroyContext(display,context);if(surface!=EGL_NO_SURFACE)eglDestroySurface(display,surface);eglTerminate(display);}display=EGL_NO_DISPLAY;surface=EGL_NO_SURFACE;context=EGL_NO_CONTEXT;ready=false;win=nullptr;g.prog=g.vbo=g.atlas=0;}
  int visibleRows(){return std::max(1,int((left.h-112)/34));}
  void layout(){float lw=clamp(W*.185f,205,248),rw=clamp(W*.255f,286,336);if(W-lw-rw<310){lw=W*.20f;rw=W*.28f;}left={0,90,lw,H-250};right={W-rw,90,rw,H-116};view={lw+1,122,W-lw-rw-2,H-282};bottom={0,H-160,W-rw,134};}
- M vp(){float ya=yaw*PI/180,pi=pitch*PI/180;V3 eye=focus+V3{dist*cosf(pi)*sinf(ya),dist*sinf(pi),dist*cosf(pi)*cosf(ya)};return perspective(view.w/view.h)*lookAt(eye,focus);}
+ M vp(){if(playing){for(auto&o:objects)if(o.visible&&o.kind==7){M r=rotate(o.rot);V3 forward=transform(r,{0,0,-1});float fov=clamp(float(o.raw.get("cameraFov").number(60)),20,140),near=clamp(float(o.raw.get("cameraNear").number(.05)),.01f,20),far=std::max(near+1,clamp(float(o.raw.get("cameraFar").number(300)),10,5000));M p;float f=1/tanf(fov*PI/360);p.m[0]=f/(view.w/view.h);p.m[5]=f;p.m[10]=-(far+near)/(far-near);p.m[11]=-1;p.m[14]=-2*far*near/(far-near);return p*lookAt(o.p,o.p+forward);}}float ya=yaw*PI/180,pi=pitch*PI/180;V3 eye=focus+V3{dist*cosf(pi)*sinf(ya),dist*sinf(pi),dist*cosf(pi)*cosf(ya)};return perspective(view.w/view.h)*lookAt(eye,focus);}
  bool screen(V3 p,float&x,float&y){M m=vp();float w=m.m[3]*p.x+m.m[7]*p.y+m.m[11]*p.z+m.m[15];if(w<=.01f)return false;float xx=(m.m[0]*p.x+m.m[4]*p.y+m.m[8]*p.z+m.m[12])/w,yy=(m.m[1]*p.x+m.m[5]*p.y+m.m[9]*p.z+m.m[13])/w;x=view.x+(xx+1)*view.w*.5f;y=view.y+(1-yy)*view.h*.5f;return true;}
  static void line3(std::vector<Vertex>&v,V3 a,V3 b,C c){Gfx::point(v,a,c);Gfx::point(v,b,c);}
  static void tri3(std::vector<Vertex>&v,V3 a,V3 b,V3 c,C k){V3 normal=unit(cross(b-a,c-a));V3 light=unit({.5f,1.f,.7f});float l=.58f+.42f*std::max(0.f,dot(normal,light));C h=k.shade(l);Gfx::point(v,a,h);Gfx::point(v,b,h);Gfx::point(v,c,h);}
  static void quad(std::vector<Vertex>&v,V3 a,V3 b,V3 c,V3 d,C col){tri3(v,a,b,c,col);tri3(v,a,c,d,col);}
  static void mesh(std::vector<Vertex>&v,int k,C col){
   if(k==2){quad(v,{-.5f,0,-.5f},{-.5f,0,.5f},{.5f,0,.5f},{.5f,0,-.5f},col);return;}
-  if(k==1){constexpr int N=16,M=10;auto p=[](int a,int b){float t=a*PI/M,ph=b*2*PI/N;return V3{.5f*sinf(t)*cosf(ph),.5f*cosf(t),.5f*sinf(t)*sinf(ph)};};for(int i=0;i<M;i++)for(int j=0;j<N;j++)quad(v,p(i,j),p(i+1,j),p(i+1,j+1),p(i,j+1),col);return;}
+  if(k==5){constexpr int N=24;for(int i=0;i<N;i++){float a=i*2*PI/N,b=(i+1)*2*PI/N;V3 x{.5f*cosf(a),-.5f,.5f*sinf(a)},y{.5f*cosf(b),-.5f,.5f*sinf(b)},t=x+V3{0,1,0},u=y+V3{0,1,0};quad(v,x,t,u,y,col);tri3(v,{0,.5f,0},u,t,col);tri3(v,{0,-.5f,0},x,y,col);}return;}
+  if(k==3){constexpr int N=24;for(int i=0;i<N;i++){float a=i*2*PI/N,b=(i+1)*2*PI/N;V3 x{.5f*cosf(a),-.5f,.5f*sinf(a)},y{.5f*cosf(b),-.5f,.5f*sinf(b)};tri3(v,x,{0,.5f,0},y,col);tri3(v,{0,-.5f,0},x,y,col);}return;}
+  if(k==1||k==4){constexpr int N=20,M=16;auto p=[k](int a,int b){float t=a*PI/M,ph=b*2*PI/N;return V3{.5f*sinf(t)*cosf(ph),.5f*cosf(t)+(k==4?(a<=M/2?.5f:-.5f):0),.5f*sinf(t)*sinf(ph)};};for(int i=0;i<M;i++)for(int j=0;j<N;j++)quad(v,p(i,j),p(i+1,j),p(i+1,j+1),p(i,j+1),col);return;}
   if(k==3){V3 t{0,.5f,0},a{-.5f,-.5f,-.5f},b{.5f,-.5f,-.5f},c{.5f,-.5f,.5f},d{-.5f,-.5f,.5f};tri3(v,a,b,t,col);tri3(v,b,c,t,col);tri3(v,c,d,t,col);tri3(v,d,a,t,col);quad(v,d,c,b,a,col);return;}
   V3 a{-.5f,-.5f,-.5f},b{.5f,-.5f,-.5f},c{.5f,-.5f,.5f},d{-.5f,-.5f,.5f},e{-.5f,.5f,-.5f},f{.5f,.5f,-.5f},h{.5f,.5f,.5f},i{-.5f,.5f,.5f};quad(v,a,e,f,b,col);quad(v,b,f,h,c,col);quad(v,c,h,i,d,col);quad(v,d,i,e,a,col);quad(v,e,i,h,f,col);quad(v,d,a,b,c,col);
  }
@@ -203,35 +246,41 @@ struct App{
   int x=(int)(view.x*ratio),y=py-(int)((view.y+view.h)*ratio),w=(int)(view.w*ratio),h=(int)(view.h*ratio);
   if(w<1||h<1)return;glViewport(x,y,w,h);glScissor(x,y,w,h);glEnable(GL_SCISSOR_TEST);glClearColor(.105f,.118f,.133f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);glDisable(GL_SCISSOR_TEST);glEnable(GL_DEPTH_TEST);
   M m=vp();std::vector<Vertex> v;v.reserve(2048);
-  for(auto&o:objects){if(!o.visible)continue;v.clear();mesh(v,o.kind,colors[o.color]);g.draw(v,m*translate(o.p)*rotate(o.rot)*scale(o.s));}
-  v.clear();for(int i=-12;i<=12;i++){C c=i==0?rgb(0x5a616b):rgb(0x3c424a);line3(v,{float(i),.004f,-12},{float(i),.004f,12},c);line3(v,{-12,.004f,float(i)},{12,.004f,float(i)},c);}line3(v,{-12,.008f,0},{12,.008f,0},rgb(0xbf5759));line3(v,{0,.008f,-12},{0,.008f,12},rgb(0x528cd3));g.draw(v,m,GL_LINES);
-  if(!playing&&sel()&&sel()->visible&&showGizmo){auto&o=*sel();v.clear();V3 b[8];for(int i=0;i<8;i++)b[i]={i&1?.505f:-.505f,i&2?.505f:-.505f,i&4?.505f:-.505f};for(int i=0;i<8;i++)for(int j=1;j<=4;j*=2)if(!(i&j))line3(v,b[i],b[i|j],ACC);glDisable(GL_DEPTH_TEST);g.draw(v,m*translate(o.p)*rotate(o.rot)*scale(o.s),GL_LINES);v.clear();line3(v,o.p,o.p+V3{1.25f,0,0},rgb(0xff6262));line3(v,o.p,o.p+V3{0,1.25f,0},rgb(0x6add87));line3(v,o.p,o.p+V3{0,0,1.25f},rgb(0x629bff));g.draw(v,m,GL_LINES);}
+  for(auto&o:objects){if(!o.visible)continue;v.clear();M tr=m*translate(o.p)*rotate(o.rot)*scale(o.s);C c=o.tintCustom?o.tint:colors[o.color];if(o.kind==11){if(auto*model=getModel(o.modelPath)){try{model->draw(g,tr,o.animPlay?o.animClip:-1,playing?o.animTime:0,o.animLoop,WHITE);}catch(...){log("Falha de animação GLB");}continue;}c=rgb(0xd97d85);}if(o.kind<=5||o.kind==11||o.kind==15){mesh(v,o.kind==11||o.kind==15?0:o.kind,c);g.draw(v,tr);}else if(!playing){float r=.28f;line3(v,{-r,0,0},{r,0,0},ACC);line3(v,{0,-r,0},{0,r,0},ACC);line3(v,{0,0,-r},{0,0,r},ACC);if(o.kind==7){for(int i=0;i<4;i++){V3 a{(i&1)?.5f:-.5f,(i&2)?.32f:-.32f,-.8f};line3(v,{0,0,0},a,ACC);line3(v,a,{-(a.x),a.y,a.z},ACC);line3(v,a,{a.x,-a.y,a.z},ACC);}}if(o.kind>=8&&o.kind<=10)for(int i=0;i<8;i++){float a=i*PI/4;line3(v,{cosf(a)*.32f,sinf(a)*.32f,0},{cosf(a)*.46f,sinf(a)*.46f,0},rgb(0xffd272));}g.draw(v,tr,GL_LINES);}}
+  v.clear();if(!playing)for(int i=-12;i<=12;i++){C c=i==0?rgb(0x5a616b):rgb(0x3c424a);line3(v,{float(i),.004f,-12},{float(i),.004f,12},c);line3(v,{-12,.004f,float(i)},{12,.004f,float(i)},c);}if(!playing){line3(v,{-12,.008f,0},{12,.008f,0},rgb(0xbf5759));line3(v,{0,.008f,-12},{0,.008f,12},rgb(0x528cd3));g.draw(v,m,GL_LINES);}
+  if(!playing&&sel()&&sel()->visible&&showGizmo){auto&o=*sel();v.clear();V3 b[8];V3 half=o.kind==11?o.half:V3{.505f,o.kind==4?1.005f:.505f,.505f};for(int i=0;i<8;i++)b[i]=o.center+V3{i&1?half.x:-half.x,i&2?half.y:-half.y,i&4?half.z:-half.z};for(int i=0;i<8;i++)for(int j=1;j<=4;j*=2)if(!(i&j))line3(v,b[i],b[i|j],ACC);glDisable(GL_DEPTH_TEST);g.draw(v,m*translate(o.p)*rotate(o.rot)*scale(o.s),GL_LINES);v.clear();line3(v,o.p,o.p+V3{1.25f,0,0},rgb(0xff6262));line3(v,o.p,o.p+V3{0,1.25f,0},rgb(0x6add87));line3(v,o.p,o.p+V3{0,0,1.25f},rgb(0x629bff));g.draw(v,m,GL_LINES);}
   glDisable(GL_DEPTH_TEST);glViewport(0,0,px,py);
  }
- std::string objectName(const Obj&o){return std::string(kindNames[o.kind])+" "+std::to_string(o.id);}
+ std::string objectName(const Obj&o){return o.name.empty()?std::string(kindNames[o.kind]):o.name;}
  void panelHeader(R r,const std::string&s,int ic=-1){g.rect({r.x,r.y,r.w,34},HEADER);g.rect({r.x,r.y+33,r.w,1},BORDER);if(ic>=0)g.icon(r.x+11,r.y+6,ic,MUTED,.91f);g.text(r.x+(ic>=0?39:14),r.y+8,s,17,TEXT);}
- void toggle(R r,bool enabled){g.round(r,r.h/2,enabled?rgb(0x396b9d):FIELD);g.circle(r.x+(enabled?r.w-r.h/2:r.h/2),r.y+r.h/2,r.h/2-3,enabled?WHITE:MUTED);}
- R fieldRect(int group,int axis){float gap=5,x=right.x+12,w=(right.w-24-2*gap)/3;return{x+axis*(w+gap),201+group*67.f,w,37};}
- R assetCard(int i){float w=std::min(145.f,(bottom.w-20-3*8)/4);return{bottom.x+10+i*(w+8),bottom.y+45,w,76};}
- R homeCard(int i){float margin=42,w=(W-2*margin-28)/3;return{margin+(i%3)*(w+14),195+(i/3)*112.f,w,100};}
+ void toggle(R r,bool enabled){g.round(r,r.h/2,enabled?rgb(0x7054b8):FIELD);g.circle(r.x+(enabled?r.w-r.h/2:r.h/2),r.y+r.h/2,r.h/2-3,enabled?WHITE:MUTED);}
+ R fieldRect(int group,int axis){float gap=5,x=right.x+12,w=(right.w-24-2*gap)/3;return{x+axis*(w+gap),239+group*64.f,w,34};}
+ int cards(){return std::max(3,std::min(7,int((bottom.w-104)/116)));}
+ R assetCard(int i){float w=(bottom.w-104-(cards()-1)*7)/cards();return{bottom.x+10+i*(w+7),bottom.y+42,w,80};}
+ R homeCard(int i){float margin=42,w=(W-2*margin-28)/3;return{margin+(i%3)*(w+14),180+(i/3)*112.f,w,100};}
  V3& values(Obj&o,int group){return group==0?o.p:group==1?o.rot:o.s;}
  float& component(V3&v,int axis){return axis==0?v.x:axis==1?v.y:v.z;}
  void drawHome(){
   g.rect({0,0,W,68},HEADER);g.rect({0,67,W,1},BORDER);
-  g.round({26,16,38,38},8,SEL);g.icon(34,23,0,ACC,1.1f);g.text(77,15,"Proton Engine",27,TEXT);g.text(79,44,"Studio Mobile",14,MUTED);
-  g.text(W-215,24,"C++ Native  |  Preview 02",15,MUTED);
+  g.round({26,16,38,38},8,SEL);g.icon(34,23,0,ACC,1.1f);image({26,16,38,38},"proton-brand.png");g.text(77,15,"Proton Engine",27,TEXT);g.text(79,44,"Studio Mobile",14,MUTED);
+  g.text(W-260,24,"Proton Preview 28  |  Native C++",15,MUTED);
   float x=42;g.text(x,105,"Seus projetos",34,TEXT);g.text(x,154,"Projetos locais",18,MUTED);
-  g.button({W-236,112,194,43},"Novo projeto",true,16);
+  g.button({W-236,112,194,43},"Novo projeto",true,16);g.button({W-440,112,190,43},"Importar ZIP",false,6);
   if(projects.empty()){R r{x,195,W-84,288};g.round(r,8,PANEL);g.border(r,BORDER);g.round({W/2-34,235,68,68},10,SEL);g.icon(W/2-20,248,6,ACC,2);g.center({x,321,W-84,44},"Nenhum projeto criado",25,TEXT);g.center({x,365,W-84,34},"Crie sua primeira cena 3D",18,MUTED);g.button({W/2-95,417,190,42},"Criar projeto",true,16);}
-  for(size_t i=0;i<projects.size();i++){
-   R r=homeCard((int)i);g.round(r,8,PANEL);g.border(r,BORDER);
+  for(size_t i=homePage*12;i<projects.size()&&i<size_t(homePage*12+12);i++){
+   R r=homeCard((int)i-homePage*12);g.round(r,8,PANEL);g.border(r,BORDER);
    R thumb{r.x+9,r.y+9,100,82};g.round(thumb,5,FIELD);
    for(int j=0;j<6;j++){g.line(thumb.x+5+j*15,thumb.y+75,thumb.x+50+(j-2.5f)*7,thumb.y+27,rgb(0x343941),1);g.line(thumb.x+4,thumb.y+44+j*6,thumb.x+96,thumb.y+44+j*6,rgb(0x343941),1);}
    float a=thumb.x+30,b=thumb.y+18;g.tri(a,b+12,a+20,b,a+40,b+12,rgb(0x8eaaCA));g.tri(a,b+12,a+40,b+12,a+20,b+24,rgb(0x8eaaca));g.tri(a,b+12,a+20,b+24,a+20,b+52,rgb(0x567b9d));g.tri(a,b+12,a+20,b+52,a,b+39,rgb(0x567b9d));g.tri(a+20,b+24,a+40,b+12,a+40,b+39,rgb(0x3d536b));g.tri(a+20,b+24,a+40,b+39,a+20,b+52,rgb(0x3d536b));
-   g.text(r.x+122,r.y+21,projects[i].name,21,TEXT);g.text(r.x+122,r.y+54,std::to_string(projects[i].objects)+" objetos",17,MUTED);
+   g.text(r.x+122,r.y+21,shortName(projects[i].name,24),21,TEXT);g.text(r.x+122,r.y+54,std::to_string(projects[i].objects)+" objetos",17,MUTED);
    if(r.w>290)g.icon(r.x+r.w-33,r.y+39,13,MUTED,.9f);
   }
+  if(projects.size()>12){g.iconButton({W-95,H-70,36,30},12);g.iconButton({W-52,H-70,36,30},13);}
   g.rect({0,H-33,W,33},HEADER);g.rect({0,H-33,W,1},BORDER);g.text(26,H-25,"Proton Studio  |  Projetos armazenados no dispositivo",16,MUTED);g.text(W-204,H-25,"OpenGL ES nativo",16,MUTED);
+  if(importing){uiImages.clear();g.rect({0,0,W,H},C{0,0,0,.72f});R d{W*.18f,78,W*.64f,H-156};g.round(d,8,PANEL);g.border(d,BORDER);g.text(d.x+24,d.y+18,"Importar projeto Proton",26,TEXT);g.button({d.x+d.w-106,d.y+13,86,32},"Fechar");g.text(d.x+24,d.y+57,"Selecione um ZIP de projeto ou scene.json em Downloads",18,MUTED);
+  if(imports.empty()){g.text(d.x+24,d.y+120,"Nenhum arquivo encontrado. Dê acesso aos arquivos do celular.",17,TEXT);g.button({d.x+24,d.y+174,230,42},"Permitir acesso",true,6);}else for(int i=0;i<7&&importPage*7+i<int(imports.size());i++){R r{d.x+20,d.y+93+i*48,d.w-40,43};g.round(r,4,FIELD);g.icon(r.x+12,r.y+9,6,ACC);g.text(r.x+43,r.y+12,shortName(std::filesystem::path(imports[importPage*7+i]).filename().string(),60),18,TEXT);}
+  g.button({d.x+20,d.y+d.h-54,150,36},"Atualizar",false,9);g.iconButton({d.x+d.w-92,d.y+d.h-54,34,36},12);g.iconButton({d.x+d.w-49,d.y+d.h-54,34,36},13);}
+
  }
  void drawEditor(){
   // Desktop/mobile workspace derived from the original Proton's toolbar, hierarchy,
@@ -239,7 +288,7 @@ struct App{
   g.rect({0,0,W,42},HEADER);g.rect({0,41,W,1},BORDER);g.iconButton({8,5,38,32},6);g.text(57,9,"Proton",19,TEXT);
   g.rect({123,10,1,22},BORDER);g.text(137,10,projectName(project)+(dirty?" *":""),19,TEXT);
   const float center=W/2;g.button({center-67,5,134,32},playing?"Parar":"Executar",playing,playing?5:4);
-  g.iconButton({W-104,5,41,32},7);g.text(W-55,10,"02",18,MUTED);
+  g.iconButton({W-104,5,41,32},7);g.iconButton({W-56,5,42,32},6);
   g.rect({0,42,W,48},PANEL);g.rect({0,89,W,1},BORDER);
   for(int i=0;i<3;i++)g.iconButton({10+i*45.f,49,40,34},8+i,mode==i);
   g.rect({150,51,1,30},BORDER);g.iconButton({160,49,40,34},12,false,undoStack.empty()?MUTED:TEXT);g.iconButton({205,49,40,34},13,false,redoStack.empty()?MUTED:TEXT);
@@ -247,11 +296,11 @@ struct App{
   g.iconButton({W-154,49,42,34},showGizmo?21:22,showGizmo);g.iconButton({W-105,49,42,34},9);g.iconButton({W-56,49,42,34},11);
   g.rect(left,PANEL);g.rect(right,PANEL);g.rect(bottom,PANEL);g.border(left,BORDER);g.border(right,BORDER);g.border(bottom,BORDER);
   panelHeader(left,"Hierarquia");g.iconButton({left.w-42,94,34,26},16);g.rect({10,132,left.w-20,34},FIELD);g.icon(20,140,6,MUTED,.88f);g.text(48,140,"Cena",17,TEXT);g.text(left.w-37,141,std::to_string(objects.size()),15,MUTED);
-  int rows=visibleRows();g.rect({22,166,1,std::min((float)rows*34,left.h-105)},rgb(0x494d52));
+  int rows=visibleRows();g.rect({22,166,1,std::min((float)rows*34,left.h-105)},rgb(0x393939));
   for(int i=scroll;i<(int)objects.size()&&i<scroll+rows;i++){
    auto&o=objects[i];float y=169+(i-scroll)*34;R r{7,y,left.w-14,32};
-   if(i==selected){g.round(r,4,SEL);g.rect({7,y,3,32},ACC);}else if((i-scroll)%2==1)g.round(r,3,rgb(0x2c3035));
-   g.icon(28,y+6,o.kind,i==selected?ACC:MUTED,.9f);g.text(54,y+7,objectName(o),17,i==selected?WHITE:TEXT);g.icon(left.w-33,y+7,o.visible?21:22,MUTED,.82f);
+   if(i==selected){g.round(r,4,SEL);g.rect({7,y,3,32},ACC);}else if((i-scroll)%2==1)g.round(r,3,rgb(0x202020));
+   float indent=o.parent.empty()?0:14;g.icon(28+indent,y+6,shapeIcon(o.kind),i==selected?ACC:MUTED,.9f);g.text(54+indent,y+7,shortName(objectName(o),o.parent.empty()?19:16),17,i==selected?WHITE:TEXT);g.icon(left.w-33,y+7,o.visible?21:22,MUTED,.82f);
   }
   g.iconButton({8,left.y+left.h-34,34,27},19);g.iconButton({46,left.y+left.h-34,34,27},18);g.text(90,left.y+left.h-27,std::to_string(objects.size())+" objetos",15,MUTED);
   g.rect({view.x,90,view.w,32},HEADER);g.rect({view.x,121,view.w,1},BORDER);
@@ -267,51 +316,67 @@ struct App{
   else if(sel()&&sel()->visible&&showGizmo){float x0,y0;if(screen(sel()->p,x0,y0)){for(int i=0;i<3;i++){float x1,y1;if(screen(sel()->p+unitAxes[i]*1.25f,x1,y1)&&view.inside(x1,y1)){g.circle(x1,y1,7,axisColor[i]);g.center({x1-7,y1-7,14,14},std::string(1,"XYZ"[i]),11,FIELD);}}}}
   panelHeader(right,"Inspector");Obj*o=sel();float x=right.x+12;
   if(o){
-   g.round({x,132,right.w-24,42},5,FIELD);g.icon(x+12,142,o->kind,ACC,1.05f);g.text(x+42,140,objectName(*o),21,TEXT);g.icon(right.x+right.w-38,143,o->visible?21:22,MUTED,.95f);
-   const char* labels[]={"Posição","Rotação","Escala"};
-   for(int k=0;k<3;k++){
-    g.text(x,180+k*67.f,labels[k],16,MUTED);V3 v=k==0?o->p:k==1?o->rot:o->s;float vals[]={v.x,v.y,v.z};
-    for(int i=0;i<3;i++){R r=fieldRect(k,i);g.round(r,4,FIELD);g.border(r,BORDER);g.round({r.x+3,r.y+3,19,r.h-6},3,axisColor[i]);g.center({r.x+3,r.y+3,19,r.h-6},std::string(1,"XYZ"[i]),14,FIELD);char n[24];snprintf(n,sizeof n,k==1?"%.0f":"%.2f",vals[i]);g.center({r.x+24,r.y,r.w-26,r.h},n,17,TEXT);}
+   g.round({x,132,right.w-24,39},5,FIELD);g.icon(x+10,140,shapeIcon(o->kind),ACC,1.02f);g.text(x+38,140,shortName(objectName(*o),22),20,TEXT);g.icon(right.x+right.w-38,141,o->visible?21:22,MUTED,.9f);
+   const char* tabs[]={"Objeto","Física","Animação"};float tw=(right.w-24-8)/3;for(int i=0;i<3;i++)g.button({x+i*(tw+4),178,tw,30},tabs[i],inspectorTab==i);
+   if(inspectorTab==0){
+    const char* labels[]={"Posição","Rotação","Escala"};
+    for(int k=0;k<3;k++){
+     g.text(x,219+k*64.f,labels[k],16,MUTED);V3 v=k==0?o->p:k==1?o->rot:o->s;float vals[]={v.x,v.y,v.z};
+     for(int i=0;i<3;i++){R r=fieldRect(k,i);g.round(r,4,FIELD);g.border(r,BORDER);g.round({r.x+3,r.y+3,19,r.h-6},3,axisColor[i]);g.center({r.x+3,r.y+3,19,r.h-6},std::string(1,"XYZ"[i]),14,FIELD);char n[24];snprintf(n,sizeof n,k==1?"%.0f":"%.2f",vals[i]);g.center({r.x+24,r.y,r.w-26,r.h},n,17,TEXT);}
+    }
+    g.rect({right.x,409,right.w,1},BORDER);g.text(x,422,"Material",18,TEXT);
+    if(o->kind==11)g.text(x,452,"Texturas do modelo GLB",17,MUTED);else for(int i=0;i<6;i++){float cw=(right.w-24-5*5)/6;R r{x+i*(cw+5),449,cw,32};g.round(r,4,colors[i]);if(!o->tintCustom&&i==o->color)g.border(r,WHITE,2.5f);}
+    g.text(x,492,"Cor",16,MUTED);C c=o->tintCustom?o->tint:colors[o->color];g.round({right.x+right.w-69,489,54,24},4,c);
+    g.text(x,534,"Visível",17,MUTED);toggle({right.x+right.w-63,532,45,25},o->visible);
+    if(!o->parent.empty()){g.text(x,570,"Vinculado a:",16,MUTED);for(auto&parent:objects)if(parent.uid==o->parent)g.text(x,590,shortName(parent.name,24),16,TEXT);}
+   }else if(inspectorTab==1){
+    g.text(x,225,"Tipo de corpo",17,MUTED);const char* modes[]={"Nenhum","Estático","Dinâmico"};const char* m[]={"none","static","dynamic"};for(int i=0;i<3;i++)g.button({x+i*(tw+4),251,tw,36},modes[i],o->physics==m[i]);
+    g.text(x,307,"Colisão",17,MUTED);g.button({x,331,(right.w-30)/2,36},"Nenhuma",o->collision=="none");g.button({x+(right.w-30)/2+6,331,(right.w-30)/2,36},"Automática",o->collision=="auto");if(o->collision=="mesh")g.text(x,376,"Mesh original (AABB nesta versão)",15,MUTED);
+    g.text(x,414,"Restituição",17,MUTED);g.iconButton({x,442,36,34},17);char n[16];snprintf(n,sizeof n,"%.2f",o->restitution);g.center({x+38,442,right.w-100,34},n,18,TEXT);g.iconButton({right.x+right.w-48,442,36,34},16);
+    g.text(x,502,"Modo do corpo",17,MUTED);g.button({x,528,right.w-24,36},o->bodyMode=="characterbody"?"CharacterBody":"Rigidbody",o->bodyMode=="characterbody");
+    g.text(x,586,o->customCollider?"Colisor personalizado":"Colisor por dimensões",16,MUTED);
+   }else{
+    auto*m=o->kind==11?getModel(o->modelPath):nullptr;
+    if(m&&!m->clips.empty()){int clip=std::max(0,std::min(o->animClip,int(m->clips.size())-1));g.text(x,225,"Clipes GLB",18,TEXT);g.iconButton({x,251,34,36},12);g.center({x+35,251,right.w-93,36},shortName(m->clips[clip].name,22),17,TEXT);g.iconButton({right.x+right.w-48,251,36,36},13);g.text(x,310,"Reproduzir no Play",17,MUTED);toggle({right.x+right.w-63,307,45,25},o->animPlay);g.text(x,351,"Repetir",17,MUTED);toggle({right.x+right.w-63,348,45,25},o->animLoop);g.text(x,395,"Velocidade",17,MUTED);g.iconButton({x,424,36,34},17);char n[16];snprintf(n,sizeof n,"%.2fx",o->animSpeed);g.center({x+38,424,right.w-100,34},n,18,TEXT);g.iconButton({right.x+right.w-48,424,36,34},16);g.text(x,484,"Duração: "+std::to_string(int(m->clips[clip].duration*100)/100.f).substr(0,4)+" s",17,MUTED);}
+    else g.text(x,233,"Sem clipes GLB neste objeto",17,MUTED);
+    auto&scripts=o->raw.get("scripts").a;g.text(x,535,"Scripts: "+std::to_string(scripts.size()),17,TEXT);if(!scripts.empty())g.text(x,561,"Preservados no projeto",16,MUTED);
    }
-   g.text(x,386,"Arraste os valores para editar",14,MUTED);
-   g.rect({right.x,414,right.w,1},BORDER);g.text(x,425,"Material",18,TEXT);
-   for(int i=0;i<6;i++){float cw=(right.w-24-5*5)/6;R r{x+i*(cw+5),453,cw,35};g.round(r,4,colors[i]);if(i==o->color)g.border(r,WHITE,2.5f);}
-   g.rect({right.x,503,right.w,1},BORDER);g.text(x,515,"Renderização",18,TEXT);g.text(x,550,"Visível",17,MUTED);toggle({right.x+right.w-63,548,45,25},o->visible);
-   g.text(x,584,"Gravidade no Play",17,MUTED);toggle({right.x+right.w-63,582,45,25},o->dynamic);
    g.button({x,637,(right.w-30)/2,40},"Duplicar",false,15);g.button({x+(right.w-30)/2+6,637,(right.w-30)/2,40},"Excluir",false,14);
   }else g.center({right.x+5,190,right.w-10,72},"Selecione um objeto",18,MUTED);
   // Bottom dock: functional primitive library and event console.
   g.rect({bottom.x,bottom.y,bottom.w,36},HEADER);g.rect({bottom.x,bottom.y+35,bottom.w,1},BORDER);
-  g.rect({10+bottomTab*103.f,bottom.y+4,103,31},PANEL);g.rect({10+bottomTab*103.f,bottom.y+33,103,2},ACC);
-  g.icon(19,bottom.y+9,6,bottomTab==0?ACC:MUTED,.85f);g.text(44,bottom.y+8,"Assets",17,TEXT);
-  g.icon(122,bottom.y+9,20,bottomTab==1?ACC:MUTED,.85f);g.text(147,bottom.y+8,"Console",17,TEXT);
-  if(bottomTab==0){for(int i=0;i<4;i++){R r=assetCard(i);g.round(r,5,FIELD);g.border(r,BORDER);g.icon(r.x+r.w/2-17,r.y+5,i,ACC,1.7f);g.center({r.x,r.y+46,r.w,24},kindNames[i],16,TEXT);}
-   if(bottom.w>780){float bx=assetCard(3).x+assetCard(3).w+18;g.text(bx,bottom.y+53,"Toque para adicionar",16,MUTED);g.text(bx,bottom.y+81,"Geometria",15,TEXT);}
-  }else{if(logs.empty())g.text(15,bottom.y+48,"Nenhum evento registrado",17,MUTED);int n=(int)logs.size();for(int i=std::max(0,n-3);i<n;i++){float yy=bottom.y+43+(i-std::max(0,n-3))*25;g.circle(20,yy+12,3,ACC);g.text(32,yy+2,logs[i],16,TEXT);}g.button({bottom.w-91,bottom.y+5,80,26},"Limpar");}
+  const char* bt[]={"Geometria","Modelos","Console"};for(int i=0;i<3;i++){R r{10+i*120.f,bottom.y+4,120,31};if(bottomTab==i){g.rect(r,PANEL);g.rect({r.x,bottom.y+33,r.w,2},ACC);}g.icon(r.x+7,r.y+4,i==2?20:6,bottomTab==i?ACC:MUTED,.85f);g.text(r.x+31,r.y+4,bt[i],16,TEXT);}
+  if(bottomTab==0||bottomTab==1){int start=(bottomTab==0?primPage:assetPage)*cards();int size=bottomTab==0?11:int(catalog.size());for(int i=0;i<cards()&&start+i<size;i++){int k=start+i;R r=assetCard(i);g.round(r,5,FIELD);g.border(r,BORDER);if(bottomTab==1){std::string thumb="proton-thumbs/"+baseName(catalog[k])+".jpg";if(thumbnail(thumb))image({r.x+r.w/2-24,r.y+2,48,46},thumb);else g.icon(r.x+r.w/2-17,r.y+7,0,ACC,1.65f);}else g.icon(r.x+r.w/2-17,r.y+7,shapeIcon(k),ACC,1.65f);g.center({r.x,r.y+48,r.w,24},bottomTab==0?kindNames[k]:shortName(baseName(catalog[k]),size_t(std::max(7.f,r.w/9))),15,TEXT);}
+   g.iconButton({bottom.w-85,bottom.y+48,35,32},12);g.iconButton({bottom.w-45,bottom.y+48,35,32},13);g.center({bottom.w-85,bottom.y+87,75,28},std::to_string(1+(bottomTab==0?primPage:assetPage))+"/"+std::to_string(std::max(1,(size+cards()-1)/cards())),15,MUTED);
+  }else{if(logs.empty())g.text(15,bottom.y+48,"Nenhum evento registrado",17,MUTED);int n=(int)logs.size();for(int i=std::max(0,n-3);i<n;i++){float yy=bottom.y+43+(i-std::max(0,n-3))*25;g.circle(20,yy+12,3,ACC);g.text(32,yy+2,shortName(logs[i],75),16,TEXT);}g.button({bottom.w-91,bottom.y+5,80,26},"Limpar");}
   g.rect({0,H-26,W,26},HEADER);g.rect({0,H-26,W,1},BORDER);g.circle(14,H-13,4,rgb(0x75bf8d));g.text(26,H-21,playing?"Simulação em execução":dirty?"Alterações não salvas":"Pronto",15,MUTED);
-  g.text(300,H-21,std::to_string(objects.size())+" objetos",15,MUTED);g.text(W-296,H-21,"NativeActivity  |  C++  |  Preview 02",15,MUTED);
+  g.text(300,H-21,std::to_string(objects.size())+" objetos",15,MUTED);g.text(W-263,H-21,"C++ Native  |  Preview 28",15,MUTED);
  }
  void render(){if(!ready||!win)return;eglQuerySurface(display,surface,EGL_WIDTH,&px);eglQuerySurface(display,surface,EGL_HEIGHT,&py);if(px<1||py<1)return;ratio=py/H;W=px/ratio;layout();glViewport(0,0,px,py);glDisable(GL_SCISSOR_TEST);glDisable(GL_DEPTH_TEST);glClearColor(BG.r,BG.g,BG.b,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
   if(home)drawHome();else{scene();drawEditor();}
   if(!notice.empty()&&now<noticeUntil){float ww=std::max(180.f,g.textWidth(notice,18.f)+35);R n{(W-ww)/2,H-203,ww,38};g.rect(n,FIELD);g.border(n,ACC);g.center(n,notice,18.f,TEXT);}
-  g.flush(W,H);eglSwapBuffers(display,surface);
+  g.flush(W,H);drawImages();eglSwapBuffers(display,surface);
  }
- void play(){if(!playing){backup=objects;for(auto&o:objects)o.velocity=0;playing=true;lastFrame=0;}else{objects=backup;playing=false;backup.clear();}}
- void tick(float dt){if(!playing)return;for(auto&o:objects){if(!o.dynamic||o.kind==2)continue;float base=.5f*o.s.y;o.velocity-=9.8f*dt;o.p.y+=o.velocity*dt;if(o.p.y<base){o.p.y=base;o.velocity=0;}}}
+ void play(){if(!playing){backup=objects;for(auto&o:objects){o.vel={};o.animTime=0;}playing=true;lastFrame=0;physicsAccum=playTime=0;}else{objects=backup;playing=false;backup.clear();}}
+ void tick(float dt){if(!playing)return;physicsAccum+=dt;playTime+=dt;for(auto&o:objects)if(o.animPlay)o.animTime+=dt*o.animSpeed;int steps=0;while(physicsAccum>=1.f/120&&steps++<8){stepPhysics(objects,1.f/120);physicsAccum-=1.f/120;}}
  static void frame(long t,void*data){App*p=(App*)data;if(!p||p!=global)return;p->frameQueued=false;timespec ts{};clock_gettime(CLOCK_MONOTONIC,&ts);p->now=ts.tv_sec+ts.tv_nsec*1e-9;float dt=p->lastFrame>0?clamp(float(p->now-p->lastFrame),0,.05f):0;p->lastFrame=p->now;if(!p->resumed||!p->ready)return;p->tick(dt);p->render();if(p->playing||p->now<p->noticeUntil)p->schedule();else p->lastFrame=0;}
  void schedule(){if(!frameQueued&&ready&&resumed){frameQueued=true;AChoreographer_postFrameCallback(AChoreographer_getInstance(),frame,this);}}
- void change(int group,int axis,float delta){if(!sel()||playing)return;auto&v=component(values(*sel(),group),axis);v=clamp(v+delta,group==2?.1f:-360.f,group==2?20.f:360.f);dirty=true;}
+ void change(int group,int ax,float delta){if(!sel()||playing)return;auto&v=component(values(*sel(),group),ax);float old=v;v=clamp(v+delta,group==2?.001f:-10000.f,group==2?10000.f:10000.f);if(group==0){float d=v-old;std::set<std::string> visited{sel()->uid};for(size_t t=0;t<objects.size();t++){bool changed=false;for(auto&o:objects)if(!visited.count(o.uid)&&visited.count(o.parent)){component(o.p,ax)+=d;visited.insert(o.uid);changed=true;}if(!changed)break;}}dirty=true;}
  void tap(float x,float y){
-  if(home){if(R{W-236,112,194,43}.inside(x,y)||(projects.empty()&&R{W/2-95,417,190,42}.inside(x,y))){create();return;}for(int i=0;i<(int)projects.size();i++)if(homeCard(i).inside(x,y)){load(projects[i].number);return;}return;}
+  if(home){if(importing){R d{W*.18f,78,W*.64f,H-156};if(R{d.x+d.w-106,d.y+13,86,32}.inside(x,y)){importing=false;return;}if(R{d.x+20,d.y+d.h-54,150,36}.inside(x,y)){scanImports();return;}if(R{d.x+24,d.y+174,230,42}.inside(x,y)&&imports.empty()){storagePermission();return;}if(R{d.x+d.w-92,d.y+d.h-54,34,36}.inside(x,y)){importPage=std::max(0,importPage-1);return;}if(R{d.x+d.w-49,d.y+d.h-54,34,36}.inside(x,y)){importPage=std::min(std::max(0,(int(imports.size())-1)/7),importPage+1);return;}for(int i=0;i<7&&importPage*7+i<int(imports.size());i++)if(R{d.x+20,d.y+93+i*48,d.w-40,43}.inside(x,y)){importProject(imports[importPage*7+i]);return;}return;}
+   if(R{W-440,112,190,43}.inside(x,y)){importing=true;scanImports();return;}if(R{W-236,112,194,43}.inside(x,y)||(projects.empty()&&R{W/2-95,417,190,42}.inside(x,y))){create();return;}
+   if(R{W-95,H-70,36,30}.inside(x,y)){homePage=std::max(0,homePage-1);return;}if(R{W-52,H-70,36,30}.inside(x,y)){homePage=std::min(std::max(0,(int(projects.size())-1)/12),homePage+1);return;}
+   for(int i=0;i<12&&homePage*12+i<int(projects.size());i++)if(homeCard(i).inside(x,y)){load(projects[homePage*12+i].number);return;}return;}
   if(R{8,5,38,32}.inside(x,y)){if(playing)play();if(dirty&&!save()){message("Erro ao salvar");return;}home=true;readProjects();return;}
   if(R{W/2-67,5,134,32}.inside(x,y)){play();message(playing?"Play iniciado":"Play encerrado");return;}
+  if(R{W-56,5,42,32}.inside(x,y)){if(!playing)exportProject();return;}
   if(R{W-104,5,41,32}.inside(x,y)){if(playing)message("Pare o Play para salvar");else message(save()?"Cena salva":"Erro ao salvar");return;}
   if(R{W-154,49,42,34}.inside(x,y)){showGizmo=!showGizmo;return;}
   if(R{W-105,49,42,34}.inside(x,y)){yaw=42;pitch=26;dist=9;focus={0,.55f,0};return;}
   if(R{W-56,49,42,34}.inside(x,y)){if(sel()){focus=sel()->p;dist=clamp(std::max({sel()->s.x,sel()->s.y,sel()->s.z})*4.2f,3.2f,25.f);}else{focus={0,.55f,0};dist=9;}return;}
-  if(R{10,bottom.y+4,103,31}.inside(x,y)){bottomTab=0;return;}
-  if(R{113,bottom.y+4,103,31}.inside(x,y)){bottomTab=1;return;}
-  if(bottomTab==1&&R{bottom.w-91,bottom.y+5,80,26}.inside(x,y)){logs.clear();return;}
+  for(int i=0;i<3;i++)if(R{10+i*120.f,bottom.y+4,120,31}.inside(x,y)){bottomTab=i;return;}
+  if(bottomTab==2&&R{bottom.w-91,bottom.y+5,80,26}.inside(x,y)){logs.clear();return;}
+  if(bottomTab==0||bottomTab==1){int&pg=bottomTab==0?primPage:assetPage;int size=bottomTab==0?11:int(catalog.size());if(R{bottom.w-85,bottom.y+48,35,32}.inside(x,y)){pg=std::max(0,pg-1);return;}if(R{bottom.w-45,bottom.y+48,35,32}.inside(x,y)){pg=std::min(std::max(0,(size-1)/cards()),pg+1);return;}}
   if(playing)return;
   if(R{160,49,40,34}.inside(x,y)){restore(false);return;}
   if(R{205,49,40,34}.inside(x,y)){restore(true);return;}
@@ -320,15 +385,24 @@ struct App{
   if(R{8,left.y+left.h-34,34,27}.inside(x,y)){scroll=std::max(0,scroll-1);return;}
   if(R{46,left.y+left.h-34,34,27}.inside(x,y)){scroll=std::min(std::max(0,(int)objects.size()-visibleRows()),scroll+1);return;}
   if(x<left.w&&y>=169&&y<169+visibleRows()*34){int idx=scroll+int((y-169)/34);if(idx>=0&&idx<(int)objects.size()){selected=idx;if(x>left.w-42){checkpoint();objects[idx].visible=!objects[idx].visible;dirty=true;}return;}}
-  if(bottomTab==0)for(int i=0;i<4;i++)if(assetCard(i).inside(x,y)){add(i);return;}
+  if(bottomTab==0||bottomTab==1)for(int i=0;i<cards();i++)if(assetCard(i).inside(x,y)){int k=(bottomTab==0?primPage:assetPage)*cards()+i;if(bottomTab==0&&k<11)add(k);if(bottomTab==1&&k<int(catalog.size()))addModel(catalog[k]);return;}
   if(sel()){
    auto&o=*sel();float a=right.x+12;
-   for(int k=0;k<3;k++)for(int i=0;i<3;i++){R r=fieldRect(k,i);if(r.inside(x,y)){checkpoint();mode=k;change(k,i,(x<r.x+r.w/2?-1.f:1.f)*(k==1?5.f:k==0?.1f:.05f));return;}}
-   for(int i=0;i<6;i++){float cw=(right.w-24-5*5)/6;if(R{a+i*(cw+5),453,cw,35}.inside(x,y)){checkpoint();o.color=i;dirty=true;return;}}
-   if(R{right.x+right.w-75,132,62,42}.inside(x,y)||R{right.x+right.w-75,543,62,35}.inside(x,y)){checkpoint();o.visible=!o.visible;dirty=true;return;}
-   if(R{right.x+right.w-75,577,62,35}.inside(x,y)){checkpoint();o.dynamic=!o.dynamic;dirty=true;return;}
-   if(R{a,637,(right.w-30)/2,40}.inside(x,y)){if(objects.size()<maxObjs){checkpoint();Obj copy=o;copy.id=nextId++;copy.p.x+=.75f;objects.push_back(copy);selected=(int)objects.size()-1;scroll=std::max(0,selected-visibleRows()+1);dirty=true;message("Objeto duplicado");}else message("Limite de objetos");return;}
-   if(R{a+(right.w-30)/2+6,637,(right.w-30)/2,40}.inside(x,y)){checkpoint();objects.erase(objects.begin()+selected);selected=objects.empty()?-1:std::min(selected,(int)objects.size()-1);scroll=std::min(scroll,std::max(0,(int)objects.size()-visibleRows()));dirty=true;message("Objeto excluído");return;}
+   float tw=(right.w-24-8)/3;for(int i=0;i<3;i++)if(R{a+i*(tw+4),178,tw,30}.inside(x,y)){inspectorTab=i;return;}
+   if(R{right.x+right.w-75,132,62,39}.inside(x,y)){checkpoint();o.visible=!o.visible;dirty=true;return;}
+   if(inspectorTab==0){for(int k=0;k<3;k++)for(int i=0;i<3;i++){R r=fieldRect(k,i);if(r.inside(x,y)){checkpoint();mode=k;change(k,i,(x<r.x+r.w/2?-1.f:1.f)*(k==1?5.f:k==0?.1f:.05f));return;}}
+    if(o.kind!=11)for(int i=0;i<6;i++){float cw=(right.w-24-5*5)/6;if(R{a+i*(cw+5),449,cw,32}.inside(x,y)){checkpoint();o.color=i;o.tintCustom=false;dirty=true;return;}}
+    if(R{right.x+right.w-75,527,62,35}.inside(x,y)){checkpoint();o.visible=!o.visible;dirty=true;return;}
+   }else if(inspectorTab==1){const char* m[]={"none","static","dynamic"};for(int i=0;i<3;i++)if(R{a+i*(tw+4),251,tw,36}.inside(x,y)){checkpoint();o.physics=m[i];o.dynamic=i==2;dirty=true;return;}
+    if(R{a,331,(right.w-30)/2,36}.inside(x,y)||R{a+(right.w-30)/2+6,331,(right.w-30)/2,36}.inside(x,y)){checkpoint();o.collision=x<right.x+right.w/2?"none":"auto";dirty=true;return;}
+    if(R{a,442,36,34}.inside(x,y)||R{right.x+right.w-48,442,36,34}.inside(x,y)){checkpoint();o.restitution=clamp(o.restitution+(x<right.x+right.w/2?-.1f:.1f),0,1);dirty=true;return;}
+    if(R{a,528,right.w-24,36}.inside(x,y)){checkpoint();o.bodyMode=o.bodyMode=="characterbody"?"rigidbody":"characterbody";dirty=true;return;}
+   }else{auto*m=o.kind==11?getModel(o.modelPath):nullptr;if(m&&!m->clips.empty()){
+    if(R{a,251,34,36}.inside(x,y)||R{right.x+right.w-48,251,36,36}.inside(x,y)){checkpoint();o.animClip=(std::max(0,std::min(o.animClip,int(m->clips.size())-1))+(x<right.x+right.w/2?int(m->clips.size())-1:1))%m->clips.size();dirty=true;return;}
+    if(R{right.x+right.w-75,302,62,35}.inside(x,y)){checkpoint();o.animPlay=!o.animPlay;dirty=true;return;}if(R{right.x+right.w-75,343,62,35}.inside(x,y)){checkpoint();o.animLoop=!o.animLoop;dirty=true;return;}
+    if(R{a,424,36,34}.inside(x,y)||R{right.x+right.w-48,424,36,34}.inside(x,y)){checkpoint();o.animSpeed=clamp(o.animSpeed+(x<right.x+right.w/2?-.25f:.25f),0,5);dirty=true;return;}}}
+   if(R{a,637,(right.w-30)/2,40}.inside(x,y)){if(objects.size()<maxObjs){checkpoint();Obj copy=o;copy.id=nextId++;copy.uid=makeUid();copy.name+=" (cópia)";copy.p.x+=.75f;objects.push_back(copy);selected=(int)objects.size()-1;scroll=std::max(0,selected-visibleRows()+1);dirty=true;message("Objeto duplicado");}else message("Limite de objetos");return;}
+   if(R{a+(right.w-30)/2+6,637,(right.w-30)/2,40}.inside(x,y)){checkpoint();std::string removed=o.uid;for(auto&q:objects)if(q.parent==removed)q.parent.clear();objects.erase(objects.begin()+selected);selected=objects.empty()?-1:std::min(selected,(int)objects.size()-1);scroll=std::min(scroll,std::max(0,(int)objects.size()-visibleRows()));dirty=true;message("Objeto excluído");return;}
   }
   if(view.inside(x,y)){int best=-1;float score=45*45;for(int i=0;i<(int)objects.size();i++){if(objects[i].kind==2||!objects[i].visible)continue;float xx,yy;if(screen(objects[i].p,xx,yy)){float d=(x-xx)*(x-xx)+(y-yy)*(y-yy);if(d<score){score=d;best=i;}}}if(best>=0){selected=best;scroll=std::max(0,best-visibleRows()+1);}else selected=-1;}
  }
@@ -340,7 +414,7 @@ struct App{
   if(act==AMOTION_EVENT_ACTION_DOWN){
    touchX=lastX=x;touchY=lastY=y;inViewport=!home&&view.inside(x,y);drag=false;pinch=0;dragGroup=dragAxis=gizmoAxis=-1;editStarted=false;
    if(!home&&!playing&&sel()){
-    for(int k=0;k<3;k++)for(int i=0;i<3;i++)if(fieldRect(k,i).inside(x,y)){dragGroup=k;dragAxis=i;}
+    if(inspectorTab==0)for(int k=0;k<3;k++)for(int i=0;i<3;i++)if(fieldRect(k,i).inside(x,y)){dragGroup=k;dragAxis=i;}
     if(inViewport&&showGizmo&&sel()->visible){V3 axes[]={{1,0,0},{0,1,0},{0,0,1}};float distance=16*16;for(int i=0;i<3;i++){float x1,y1;if(screen(sel()->p+axes[i]*1.25f,x1,y1)){float d=(x-x1)*(x-x1)+(y-y1)*(y-y1);if(d<distance){distance=d;gizmoAxis=i;}}}}
    }
   }
@@ -372,7 +446,7 @@ void windowDestroy(ANativeActivity*a,ANativeWindow*w){auto*p=get(a);if(p&&p->win
 void windowResize(ANativeActivity*a,ANativeWindow*){if(auto*p=get(a))p->render();}
 void inputCreate(ANativeActivity*a,AInputQueue*q){auto*p=get(a);if(!p)return;p->queue=q;ALooper*l=ALooper_forThread();if(l)AInputQueue_attachLooper(q,l,ALOOPER_POLL_CALLBACK,inputCallback,p);}
 void inputDestroy(ANativeActivity*a,AInputQueue*q){AInputQueue_detachLooper(q);if(auto*p=get(a);p&&p->queue==q)p->queue=nullptr;}
-void resume(ANativeActivity*a){if(auto*p=get(a)){p->resumed=true;p->lastFrame=0;p->schedule();}}
+void resume(ANativeActivity*a){if(auto*p=get(a)){p->resumed=true;p->lastFrame=0;if(p->importing)p->scanImports();p->schedule();}}
 void pause(ANativeActivity*a){if(auto*p=get(a)){p->resumed=false;if(p->playing)p->play();if(p->dirty)p->save();}}
 void destroy(ANativeActivity*a){if(auto*p=get(a)){if(p->queue){AInputQueue_detachLooper(p->queue);p->queue=nullptr;}if(p->playing)p->play();if(p->dirty)p->save();p->teardown();App::global=nullptr;a->instance=nullptr;delete p;}}
 }

@@ -1,15 +1,9 @@
-# Proton Studio — Native Preview 02
-
-Interface nativa C++ baseada no tema cinza da Proton original e seus painéis (hierarquia, toolbar, inspector, assets e console).
-OpenGL ES 2.0, NativeActivity, ARM64 + ARMv7, Android API 24+.
-Sem código Java ou WebView. Fonte Liberation Sans rasterizada em atlas antialiasing (licença em FONT-LICENSE.txt).
-
-- Projetos locais, criação, salvamento e reabertura.
-- Editor 3D, 4 primitivas, câmera orbital, pinça, foco, seleção, grid e gizmo.
-- Inspector de posição/rotação/escala, ajustes por toque e arraste, material, visibilidade e gravidade.
-- Undo/redo, duplicação/remoção, console de eventos, Play com gravidade experimental.
-- Projeto e formato de cena independentes da Preview 28. Ainda não inclui scripts, importação de malhas, animação/skeleton, exportador, física completa ou renderização avançada.
-- Package novo para instalar junto à Preview 01 (a chave de teste anterior não foi retida).
-
-Build: Android SDK 35 + Build Tools 35.0.0, NDK 27, JDK 17, bash.
-`bash native-new/build.sh`
+# Proton Preview 28 — Native C++ (migração)
+Este port utiliza NativeActivity do Android, NDK C++17, EGL/OpenGL ES 2 e AImageDecoder nativo (Android 11+), sem DEX, WebView ou código Java do app. A interface usa os painéis e a paleta do projeto original.
+- Cena: scene.json e assets/world.json compatíveis com o esquema Preview 28; campos desconhecidos preservados, projeto importável/exportável em ZIP; arquivos originais copiados localmente. Não executa scripts importados.
+- Render: primitivas, GLB 2.0 embutidos (triângulos, material base, imagens incorporadas, TRS, hierarquia, skinning CPU, interpolação de clipes LINEAR/STEP; CUBICSPLINE aproximado por linear), câmera de jogo, grid, gizmos.
+- Física: passo fixo 120 Hz, gravidade, AABB, colisão por camada/máscara, restituição, colisor personalizado; mesh collider reduzido a AABB.
+- Editor: projetos, hierarquia, ativos, biblioteca GLB, console, inspector, undo/redo, play/stop, seleção, importação/exportação.
+- Limitações: ainda não porta Filament, PBR/shadows avançados, terreno, partículas, som, UI runtime, scripts Python/JS/C#, editor de scripts, keyframes de objeto, todos os modos de física; referências e campos conservados.
+- Android 11+ ARM64 / ARMv7. Acesso opcional a arquivos em Downloads solicitado pela tela Importar ZIP. O app funciona sem essa permissão para projetos locais.
+- Os arquivos originais de mídia são acrescentados ao APK fora do repositório de compilação. Não publicar os assets originais.

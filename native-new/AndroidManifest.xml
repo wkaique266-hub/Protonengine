@@ -1,7 +1,8 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.protonengine.nativecpp.studio" android:versionCode="2" android:versionName="Preview 02 Studio">
-  <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="32"/>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.protonengine.nativecpp.engine" android:versionCode="3" android:versionName="Preview 28 Native 03">
+  <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="30"/>
+  <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
   <uses-feature android:glEsVersion="0x00020000" android:required="true"/>
-  <application android:hasCode="false" android:label="Proton Studio" android:icon="@drawable/proton_icon" android:extractNativeLibs="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:allowBackup="false">
+  <application android:hasCode="false" android:label="Proton Engine" android:icon="@drawable/proton_icon" android:extractNativeLibs="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:allowBackup="false">
     <activity android:name="android.app.NativeActivity" android:exported="true" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden">
       <meta-data android:name="android.app.lib_name" android:value="proton"/>
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>

@@ -1,8 +1,7 @@
-name: Proton C++ Native Preview 02 Studio
+name: Proton Native Preview 28
 on:
   push:
-    branches: [native-cpp-preview02-studio]
-    paths: ['native-new/build.sh', 'native-new/main.cpp', '.github/workflows/native-cpp-preview02-studio.yml']
+    branches: [native-cpp-preview28-engine]
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,6 +34,6 @@ jobs:
         run: bash native-new/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: Proton-Cpp-Native-Preview02-Studio
-          path: native-new/out/Proton-Cpp-Native-Preview02-Studio.apk
+          name: Proton-Cpp-Native-Preview28-Engine
+          path: native-new/out/Proton-Cpp-Native-Preview28-Engine.apk
           if-no-files-found: error
