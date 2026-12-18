@@ -1,0 +1,27 @@
+name: Proton C++ Native Preview 01
+on:
+  push:
+    branches: [native-cpp-preview01]
+    paths: ['native-new/build.sh', 'native-new/main.cpp']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Build native APK
+        run: bash native-new/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Proton-Cpp-Native-Preview01
+          path: native-new/out/Proton-Cpp-Native-Preview01.apk
+          if-no-files-found: error
