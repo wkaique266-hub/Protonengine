@@ -14,6 +14,19 @@ for abi in arm64-v8a armeabi-v7a; do
   "$TC/llvm-readelf" --dyn-syms "out/lib/$abi/libproton.so" |grep ANativeActivity_onCreate
   "$TC/llvm-strip" --strip-unneeded "out/lib/$abi/libproton.so"
 done
+# CI receives compiled code only. Stand-in resources establish the exact
+# mipmap resource names; the original artwork is inserted privately afterwards.
+python3 - <<'ICON'
+import struct,zlib
+from pathlib import Path
+def chunk(t,b):return struct.pack('>I',len(b))+t+b+struct.pack('>I',zlib.crc32(t+b)&0xffffffff)
+for density,sz in [('mdpi',48),('hdpi',72),('xhdpi',96),('xxhdpi',144),('xxxhdpi',192)]:
+ p=Path('res/mipmap-'+density+'/ic_launcher.png')
+ if not p.exists():
+  p.parent.mkdir(parents=True,exist_ok=True)
+  png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',sz,sz,8,6,0,0,0))+chunk(b'IDAT',zlib.compress((b'\0'+b'\x33\x33\x33\xff'*sz)*sz))+chunk(b'IEND',b'')
+  p.write_bytes(png)
+ICON
 "$BT/aapt2" compile --dir res -o out/resources.zip
 "$BT/aapt2" link -I "$ANDROID" --manifest AndroidManifest.xml -o out/base.apk out/resources.zip
 python3 - <<'PY'
