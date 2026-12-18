@@ -26,6 +26,11 @@
 #include <sstream>
 #ifdef __ANDROID__
 #include <android/asset_manager.h>
+#include <SLES/OpenSLES.h>
+#include <SLES/OpenSLES_Android.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <android/configuration.h>
 #include <android/imagedecoder.h>
 #include <android/bitmap.h>
@@ -33,6 +38,7 @@
 #endif
 
 namespace proton {
+#include "proton_immersive.h"
 constexpr float PI=3.14159265358979f;
 float clamp(float x,float a,float b){return std::max(a,std::min(x,b));}
 struct V3{
@@ -152,12 +158,13 @@ struct Gfx{
 #include "proton_scene.h"
 #include "proton_render.h"
 #include "proton_worldfx.h"
+#include "proton_audio.h"
 constexpr int maxObjs=1024,maxProjects=24;
 struct Project{int number;std::string name;int objects;};
-struct Snapshot{std::vector<Obj> data;int nextId,selected;};
+struct Snapshot{std::vector<Obj> data;int nextId,selected;J ui,environment;int uiIndex=-1;};
 struct App{
  ANativeActivity*a=nullptr;ANativeWindow*win=nullptr;AInputQueue*queue=nullptr;EGLDisplay display=EGL_NO_DISPLAY;EGLSurface surface=EGL_NO_SURFACE;EGLContext context=EGL_NO_CONTEXT;
- Gfx g;SceneRender renderer;RenderConfig graphics;float measuredFPS=0;double lastDraw=0;int px=0,py=0;float W=1280,H=720,ratio=1;bool ready=false,resumed=false,frameQueued=false,home=true,playing=false,dirty=false;
+ Gfx g;NativeAudio audio;SceneRender renderer;RenderConfig graphics;float measuredFPS=0;double lastDraw=0;int px=0,py=0;float W=1280,H=720,ratio=1;bool ready=false,resumed=false,frameQueued=false,home=true,playing=false,dirty=false;
  std::vector<Obj> objects,backup;std::vector<Project> projects;int selected=-1,nextId=1,project=0,mode=0,scroll=0,bottomTab=0,dragGroup=-1,dragAxis=-1,gizmoAxis=-1;bool showGizmo=true,editStarted=false;V3 focus{0,.55f,0};std::vector<Snapshot> undoStack,redoStack;std::vector<std::string> logs;
  float yaw=40,pitch=25,dist=9,touchX=0,touchY=0,lastX=0,lastY=0,pinch=0;bool drag=false,inViewport=false;
  double now=0,lastFrame=0;std::string notice;double noticeUntil=0;R view{},left{},right{},bottom{};
@@ -188,6 +195,7 @@ struct App{
 #endif
   thumbs[name]=t;return t;}
  void image(R r,const std::string&name){GLuint t=thumbnail(name);if(t)uiImages.push_back({r,t});}
+ void drawTextureRect(R r,GLuint tex){if(!tex)return;g.flush(W,H);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);std::vector<Vertex>b;auto add=[&](float x,float y,float u,float v){b.push_back({x,y,0,1,1,1,1,u,v,2});};add(r.x,r.y,0,0);add(r.x+r.w,r.y,1,0);add(r.x+r.w,r.y+r.h,1,1);add(r.x,r.y,0,0);add(r.x+r.w,r.y+r.h,1,1);add(r.x,r.y+r.h,0,1);g.draw(b,ortho(W,H),GL_TRIANGLES,tex);glDisable(GL_BLEND);}
  void drawImages(){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);for(auto&pair:uiImages){R r=pair.first;auto add=[&](float x,float y,float u,float v,std::vector<Vertex>&b){b.push_back({x,y,0,1,1,1,1,u,v,2});};std::vector<Vertex>b;add(r.x,r.y,0,0,b);add(r.x+r.w,r.y,1,0,b);add(r.x+r.w,r.y+r.h,1,1,b);add(r.x,r.y,0,0,b);add(r.x+r.w,r.y+r.h,1,1,b);add(r.x,r.y+r.h,0,1,b);g.draw(b,ortho(W,H),GL_TRIANGLES,pair.second);}glDisable(GL_BLEND);uiImages.clear();}
  std::map<std::string,GLuint> projectImages;
  GLuint projectImage(const std::string&name){if(name.empty()||!pio::safePath(name))return 0;auto found=projectImages.find(name);if(found!=projectImages.end())return found->second;if(projectImages.size()>=32){auto i=projectImages.begin();if(i->second)glDeleteTextures(1,&i->second);projectImages.erase(i);}auto b=pio::read(projectDir(project)+"/assets/"+name,24*1024*1024);if(b.empty())b=pio::read(projectDir(project)+"/"+name,24*1024*1024);if(b.empty())b=asset(name);GLuint tex=0;if(!b.empty()){GLModel temp;temp.images.push_back(std::move(b));temp.gpu.resize(1);temp.attempted.resize(1);tex=temp.texture(0);}projectImages[name]=tex;return tex;}
@@ -195,10 +203,10 @@ struct App{
  bool readRoots(int n,J&sc,J&wo){try{auto a=pio::read(path(n),16*1024*1024),b=pio::read(worldPath(n),16*1024*1024);if(a.empty())a=pio::read(projectDir(n)+"/scene.backup.json",16*1024*1024);sc=J::object();wo=J::object();if(!a.empty())try{sc=pj::parse(pio::asString(a));}catch(...){auto q=pio::read(projectDir(n)+"/scene.backup.json",16*1024*1024);if(!q.empty())sc=pj::parse(pio::asString(q));}if(!b.empty())try{wo=pj::parse(pio::asString(b));}catch(...){}if(wo.get("objects").t!=J::Arr){wo=sc;wo["world"]=true;wo["name"]="World";if(wo.get("ui").t==J::Null)wo["ui"]=J::array();}if(sc.get("objects").t!=J::Arr)sc=wo;return wo.get("objects").t==J::Arr&&wo.get("objects").a.size()<=maxObjs;}catch(...){return false;}}
  void readProjects(){projects.clear();for(int n=1;n<=maxProjects;n++){J sc,wo;if(readRoots(n,sc,wo))projects.push_back({n,projectName(n),int(wo.get("objects").a.size())});}}
  bool save(){if(project==0||playing)return false;J arr=J::array();for(auto&o:objects)arr.a.push_back(objectJson(o));sceneRoot["version"]=1;sceneRoot["dimension"]=3;sceneRoot["objects"]=arr;worldRoot["version"]=1;worldRoot["dimension"]=3;worldRoot["objects"]=arr;worldRoot["world"]=true;if(worldRoot.get("name").t==J::Null)worldRoot["name"]="World";if(worldRoot.get("ui").t==J::Null)worldRoot["ui"]=J::array();for(auto&v:worldRoot.o)sceneRoot[v.first]=v.second;auto old=pio::read(path(project),16*1024*1024);if(!old.empty())pio::write(projectDir(project)+"/scene.backup.json",old);if(!pio::atomic(path(project),pj::dump(sceneRoot))||!pio::atomic(worldPath(project),pj::dump(worldRoot)))return false;dirty=false;return true;}
- void load(int n){J sc,wo;if(!readRoots(n,sc,wo)){message("Cena inválida");return;}clearModels();sceneRoot=std::move(sc);worldRoot=std::move(wo);objects.clear();nextId=1;std::set<std::string> ids;for(auto&v:worldRoot.get("objects").a){if(v.t!=J::Obj)continue;Obj o=readObject(v,nextId++);if(o.uid.empty()||ids.count(o.uid))o.uid="native-"+std::to_string(o.id)+"-"+std::to_string(n);ids.insert(o.uid);objects.push_back(std::move(o));}project=n;selected=-1;uiSelected=-1;uiRuntime.clear();inspectorOffset=hierarchyOffset=0;envSelected=false;home=false;dirty=false;playing=false;scroll=0;inspectorTab=0;yaw=40;pitch=25;dist=9;focus=selected>=0?objects[selected].p:V3{0,.55f,0};undoStack.clear();redoStack.clear();}
+ void load(int n){audio.stopAll();J sc,wo;if(!readRoots(n,sc,wo)){message("Cena inválida");return;}clearModels();sceneRoot=std::move(sc);worldRoot=std::move(wo);objects.clear();nextId=1;std::set<std::string> ids;for(auto&v:worldRoot.get("objects").a){if(v.t!=J::Obj)continue;Obj o=readObject(v,nextId++);if(o.uid.empty()||ids.count(o.uid))o.uid="native-"+std::to_string(o.id)+"-"+std::to_string(n);ids.insert(o.uid);objects.push_back(std::move(o));}project=n;selected=-1;uiSelected=-1;hierarchyQuery.clear();hierarchyCategory=-1;compactView=false;uiRuntime.clear();inspectorOffset=hierarchyOffset=0;envSelected=false;home=false;dirty=false;playing=false;scroll=0;inspectorTab=0;yaw=40;pitch=25;dist=9;focus=selected>=0?objects[selected].p:V3{0,.55f,0};undoStack.clear();redoStack.clear();}
  int freeSlot(){for(int n=1;n<=maxProjects;n++)if(!std::filesystem::exists(projectDir(n)))return n;return 0;}
  std::string makeUid(){std::string uid;do{timespec t{};clock_gettime(CLOCK_REALTIME,&t);uid="native-"+std::to_string(t.tv_sec)+"-"+std::to_string(t.tv_nsec)+"-"+std::to_string(nextId);}while(std::any_of(objects.begin(),objects.end(),[&](const Obj&o){return o.uid==uid;}));return uid;}
- void create(const std::string&name="Meu universo",bool fps=false){int n=freeSlot();if(!n){message("Limite de projetos");return;}clearModels();project=n;objects.clear();sceneRoot=J::object();worldRoot=J::object();uiSelected=-1;worldRoot["name"]="World";nextId=1;home=false;playing=false;paused=false;scroll=0;mode=0;inspectorTab=0;hierarchyOffset=inspectorOffset=0;envSelected=false;yaw=40;pitch=25;dist=9;focus={0,0,0};undoStack.clear();redoStack.clear();add(8);objects.back().name="Sun Light";objects.back().p={0,6,0};objects.back().rot={-50,30,0};objects.back().tint=WHITE;objects.back().tintCustom=true;if(fps){add(2);objects.back().name="Ground";objects.back().s={20,1,20};objects.back().physics="static";objects.back().collision="auto";add(7);objects.back().name="Player Camera";objects.back().p={0,1.75f,4};worldRoot["nativeFPS"]=true;addUI(0);addUI(2);addUI(8);uiSelected=-1;}selected=-1;dirty=true;undoStack.clear();redoStack.clear();for(auto f:{"models","textures","scripts","sounds","roads","worlds"}){std::error_code ec;std::filesystem::create_directories(projectDir(n)+"/assets/"+f,ec);}pio::atomic(projectDir(n)+"/.name",name.empty()?"Meu universo":name);if(save()){readProjects();home=true;message("Projeto criado");}else message("Erro ao salvar");}
+ void create(const std::string&name="Meu universo",bool fps=false){audio.stopAll();int n=freeSlot();if(!n){message("Limite de projetos");return;}clearModels();project=n;objects.clear();sceneRoot=J::object();worldRoot=J::object();uiSelected=-1;worldRoot["name"]="World";nextId=1;home=false;playing=false;paused=false;scroll=0;mode=0;inspectorTab=0;hierarchyOffset=inspectorOffset=0;envSelected=false;yaw=40;pitch=25;dist=9;focus={0,0,0};undoStack.clear();redoStack.clear();add(8);objects.back().name="Sun Light";objects.back().p={0,6,0};objects.back().rot={-50,30,0};objects.back().tint=WHITE;objects.back().tintCustom=true;if(fps){add(2);objects.back().name="Ground";objects.back().s={20,1,20};objects.back().physics="static";objects.back().collision="auto";add(7);objects.back().name="Player Camera";objects.back().p={0,1.75f,4};worldRoot["nativeFPS"]=true;addUI(0);addUI(2);addUI(8);uiSelected=-1;}selected=-1;dirty=true;undoStack.clear();redoStack.clear();for(auto f:{"models","textures","scripts","sounds","roads","worlds"}){std::error_code ec;std::filesystem::create_directories(projectDir(n)+"/assets/"+f,ec);}pio::atomic(projectDir(n)+"/.name",name.empty()?"Meu universo":name);if(save()){readProjects();home=true;message("Projeto criado");}else message("Erro ao salvar");}
  void add(int k){if(objects.size()>=maxObjs){message("Limite de objetos");return;}checkpoint();Obj o;o.id=nextId++;o.uid=makeUid();o.kind=k;o.type=kindTypes[k];o.name=std::string(kindNames[k])+" "+std::to_string(o.id);o.color=k==2?5:k%5;o.p={focus.x,focus.y,focus.z};if(k==2)o.p.y=-.5f;objects.push_back(std::move(o));selected=(int)objects.size()-1;scroll=std::max(0,selected-visibleRows()+1);dirty=true;log(std::string(kindNames[k])+" adicionado");}
  void addModel(const std::string&assetPath){if(objects.size()>=maxObjs)return;auto data=asset(assetPath);if(data.empty()){message("Modelo indisponível");return;}std::string name=baseName(assetPath),rel="models/Loja/"+name+"/"+name+".glb";if(!pio::safePath(rel)||!pio::write(projectDir(project)+"/assets/"+rel,data)){message("Falha ao copiar modelo");return;}auto*m=getModel(rel);if(!m){message("GLB não suportado");return;}add(11);auto&o=objects.back();o.name=name;o.modelPath=rel;o.color=4;o.tint=WHITE;o.tintCustom=true;o.half=(m->mx-m->mn)*.5f;o.center=(m->mx+m->mn)*.5f;o.p.y=-m->mn.y;o.raw["animationNames"]=J::array();for(auto&c:m->clips)o.raw["animationNames"].a.emplace_back(c.name);o.animPlay=!m->clips.empty();if(!m->clips.empty())o.animClip=0;message(name+" importado");}
  std::string downloadDir(){return "/sdcard/Download";}
@@ -218,8 +226,8 @@ struct App{
  void exportProject(){if(!save()){message("Salve a cena primeiro");return;}std::string dest=downloadDir()+"/Proton-Projeto-"+std::to_string(project)+"-"+std::to_string(time(nullptr))+".zip";if(pio::zipDirectory(projectDir(project),dest))message("ZIP salvo em Downloads");else{message("Permita acesso aos arquivos para exportar");storagePermission();}}
  Obj*sel(){return selected>=0&&selected<(int)objects.size()?&objects[selected]:nullptr;}
  void log(const std::string&s){if(logs.size()>=40)logs.erase(logs.begin());logs.push_back(s);}
- void checkpoint(){undoStack.push_back({objects,nextId,selected});if(undoStack.size()>24)undoStack.erase(undoStack.begin());redoStack.clear();}
- void restore(bool redo){if(playing)return;auto&from=redo?redoStack:undoStack;auto&to=redo?undoStack:redoStack;if(from.empty())return;to.push_back({objects,nextId,selected});auto q=std::move(from.back());from.pop_back();objects=std::move(q.data);nextId=q.nextId;selected=q.selected;scroll=std::max(0,selected-visibleRows()+1);dirty=true;message(redo?"Ação refeita":"Ação desfeita");}
+ void checkpoint(){undoStack.push_back({objects,nextId,selected,worldRoot.get("ui"),worldRoot.get("environment"),uiSelected});if(undoStack.size()>24)undoStack.erase(undoStack.begin());redoStack.clear();}
+ void restore(bool redo){if(playing)return;auto&from=redo?redoStack:undoStack;auto&to=redo?undoStack:redoStack;if(from.empty())return;to.push_back({objects,nextId,selected,worldRoot.get("ui"),worldRoot.get("environment"),uiSelected});auto q=std::move(from.back());from.pop_back();objects=std::move(q.data);nextId=q.nextId;selected=q.selected;worldRoot["ui"]=q.ui;worldRoot["environment"]=q.environment;uiSelected=q.uiIndex;envSelected=false;scroll=std::max(0,selected-visibleRows()+1);dirty=true;message(redo?"Ação refeita":"Ação desfeita");}
  void message(const std::string&s){log(s);timespec ts{};clock_gettime(CLOCK_MONOTONIC,&ts);now=ts.tv_sec+ts.tv_nsec*1e-9;notice=s;noticeUntil=now+3.0;}
  bool setup(ANativeWindow*w){
   win=w;display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
@@ -257,10 +265,11 @@ struct App{
   }
   glEnable(GL_DEPTH_TEST);
   std::vector<Vertex> v;v.reserve(2048);
-  for(auto&o:objects){if(!o.visible)continue;v.clear();M tr=m*translate(o.p)*typeRot(o.kind,o.rot)*scale(o.s);C c=o.tintCustom?o.tint:colors[o.color];if(o.kind==11){if(auto*model=getModel(o.modelPath)){try{model->draw(g,tr,o.animPlay?o.animClip:-1,playing?o.animTime:0,o.animLoop,WHITE);}catch(...){log("Falha de animação GLB");}continue;}c=rgb(0xd97d85);}if(o.kind<=5||o.kind==11||o.kind==15){mesh(v,o.kind==11||o.kind==15?0:o.kind,c);g.draw(v,tr);}else if(!playing){float r=.28f;line3(v,{-r,0,0},{r,0,0},ACC);line3(v,{0,-r,0},{0,r,0},ACC);line3(v,{0,0,-r},{0,0,r},ACC);if(o.kind==7){for(int i=0;i<4;i++){V3 a{(i&1)?.5f:-.5f,(i&2)?.32f:-.32f,-.8f};line3(v,{0,0,0},a,ACC);line3(v,a,{-(a.x),a.y,a.z},ACC);line3(v,a,{a.x,-a.y,a.z},ACC);}}if(o.kind>=8&&o.kind<=10)for(int i=0;i<8;i++){float a=i*PI/4;line3(v,{cosf(a)*.32f,sinf(a)*.32f,0},{cosf(a)*.46f,sinf(a)*.46f,0},rgb(0xffd272));}g.draw(v,tr,GL_LINES);}}
+  for(auto&o:objects){if(!o.visible)continue;v.clear();M tr=m*translate(o.p)*typeRot(o.kind,o.rot)*scale(o.s);C c=o.tintCustom?o.tint:colors[o.color];if(o.kind==11){if(auto*model=getModel(o.modelPath)){try{model->draw(g,tr,o.animPlay?o.animClip:-1,playing?o.animTime:0,o.animLoop,WHITE);}catch(...){log("Falha de animação GLB");}continue;}c=rgb(0xd97d85);}if(o.kind<=5||o.kind==11||o.kind==15){mesh(v,o.kind==11||o.kind==15?0:o.kind,c);g.draw(v,tr);}else if(!playing&&o.raw.get("worldLabel").t!=J::Obj){float r=.28f;line3(v,{-r,0,0},{r,0,0},ACC);line3(v,{0,-r,0},{0,r,0},ACC);line3(v,{0,0,-r},{0,0,r},ACC);if(o.kind==7){for(int i=0;i<4;i++){V3 a{(i&1)?.5f:-.5f,(i&2)?.32f:-.32f,-.8f};line3(v,{0,0,0},a,ACC);line3(v,a,{-(a.x),a.y,a.z},ACC);line3(v,a,{a.x,-a.y,a.z},ACC);}}if(o.kind>=8&&o.kind<=10)for(int i=0;i<8;i++){float a=i*PI/4;line3(v,{cosf(a)*.32f,sinf(a)*.32f,0},{cosf(a)*.46f,sinf(a)*.46f,0},rgb(0xffd272));}g.draw(v,tr,GL_LINES);}}
     if(!playing&&sel()&&sel()->visible&&showGizmo){auto&o=*sel();v.clear();V3 b[8];V3 half=o.kind==11?o.half:V3{.505f,o.kind==4?1.005f:.505f,.505f};for(int i=0;i<8;i++)b[i]=o.center+V3{i&1?half.x:-half.x,i&2?half.y:-half.y,i&4?half.z:-half.z};for(int i=0;i<8;i++)for(int j=1;j<=4;j*=2)if(!(i&j))line3(v,b[i],b[i|j],ACC);glDisable(GL_DEPTH_TEST);g.draw(v,m*translate(o.p)*rotate(o.rot)*scale(o.s),GL_LINES);}
   glDisable(GL_DEPTH_TEST);glViewport(0,0,px,py);
  }
+ static void primitiveUV(std::vector<Vertex>&v,int kind){for(size_t i=0;i+2<v.size();i+=3){auto a=v[i],b=v[i+1],c=v[i+2];V3 normal=unit(cross({b.x-a.x,b.y-a.y,b.z-a.z},{c.x-a.x,c.y-a.y,c.z-a.z}));for(int j=0;j<3;j++){auto&z=v[i+j];if(kind==1){z.u=atan2f(z.z,z.x)/(2*PI)+.5f;z.v=acosf(clamp(z.y*2,-1,1))/PI;}else if(fabsf(normal.y)>=fabsf(normal.x)&&fabsf(normal.y)>=fabsf(normal.z)){z.u=z.x+.5f;z.v=z.z+.5f;}else if(fabsf(normal.x)>fabsf(normal.z)){z.u=z.z+.5f;z.v=.5f-z.y;}else{z.u=z.x+.5f;z.v=.5f-z.y;}}if(kind==1){float low=std::min({v[i].u,v[i+1].u,v[i+2].u}),high=std::max({v[i].u,v[i+1].u,v[i+2].u});if(high-low>.5f)for(int j=0;j<3;j++)if(v[i+j].u<.5f)v[i+j].u+=1;}}}
  void scene(){
  if(!renderer.ok&&!renderer.init()){legacyScene();return;}
  int x=int(view.x*ratio),y=py-int((view.y+view.h)*ratio),w=int(view.w*ratio),h=int(view.h*ratio);if(w<1||h<1)return;
@@ -272,8 +281,8 @@ struct App{
  if(o.kind==8||o.kind==10){V3 d=transform(typeRot(o.kind,o.rot),{0,0,1});if(o.kind==10&&d.y>.05f)env.sun=unit(d);sunPower=envNum(o.raw,"intensity",1,0,8);env.sunColor=c;continue;}if(o.kind==9){float pow=envNum(o.raw,"intensity",1,0,8);if(pow>pointPower){pointPower=pow;pointPos=o.p;pointRange=envNum(o.raw,"range",10,.1,1000);pointColor=c;}continue;}
  if(nativeTerrain(o)){terrainMesh(o,v,graphics.resolution<=75?32:56);renderer.append(v,tr,0,0,true,.88f,0);continue;}
  if(o.kind==14){particleMesh(o,eye,playTime,playing,v);renderer.append(v,M::identity(),0,7,false);continue;}
- if(o.kind==11){if(auto*model=getModel(o.modelPath)){try{renderer.model(*model,tr,o,playing?o.animTime:0);}catch(...){log("Falha de animação GLB");}continue;}c=rgb(0xd97d85);}
- if(o.kind<=5||o.kind==11||o.kind==15){mesh(v,o.kind==11||o.kind==15?0:o.kind,c);renderer.append(v,tr,0,renderer.material(o),true,envNum(o.raw,"roughness",.62f,0,1),envNum(o.raw,"metallic",0,0,1),o.kind==1);}
+ if(o.kind==11){if(auto*model=getModel(o.modelPath)){try{renderer.model(*model,tr,o,playing?o.animTime:0,projectImage(o.raw.get("nativeAlbedo").str()));}catch(...){log("Falha de animação GLB");}continue;}c=rgb(0xd97d85);}
+ if(o.kind<=5||o.kind==11||o.kind==15){mesh(v,o.kind==11||o.kind==15?0:o.kind,c);GLuint tex=projectImage(o.raw.get("nativeAlbedo").str());if(tex)primitiveUV(v,o.kind);renderer.append(v,tr,tex,renderer.material(o),true,envNum(o.raw,"roughness",.62f,0,1),envNum(o.raw,"metallic",0,0,1),o.kind==1);}
  }
  if(graphics.shadow==0&&graphics.fakeShadow){for(auto&o:objects){if(!o.visible||o.kind==2||o.kind==14||nativeTerrain(o)||!physical(o))continue;float floor=-.5f;for(auto&q:objects)if(q.visible&&q.uid!=o.uid&&q.kind==2&&!nativeTerrain(q)&&fabsf(q.p.x-o.p.x)<fabsf(q.s.x)*.5f&&fabsf(q.p.z-o.p.z)<fabsf(q.s.z)*.5f&&q.p.y<o.p.y)floor=std::max(floor,q.p.y);for(auto&q:objects)if(nativeTerrain(q)){float t=nativeGround(q,o.p.x,o.p.z);if(std::isfinite(t)&&t<o.p.y)floor=std::max(floor,t);}float height=o.p.y-floor;if(height>6||height<0)continue;float rx=std::max(.18f,fabsf(o.s.x)*.65f),rz=std::max(.18f,fabsf(o.s.z)*.65f);v.clear();C center{0,0,0,.28f*clamp(1-height/6,0,1)},edge{0,0,0,0};for(int j=0;j<24;j++){float a=j*2*PI/24,b=(j+1)*2*PI/24;Gfx::point(v,{o.p.x,floor+.019f,o.p.z},center);Gfx::point(v,{o.p.x+rx*cosf(a),floor+.019f,o.p.z+rz*sinf(a)},edge);Gfx::point(v,{o.p.x+rx*cosf(b),floor+.019f,o.p.z+rz*sinf(b)},edge);}renderer.append(v,M::identity(),0,7,false);}}
  renderer.upload();renderer.shadowPass(env,graphics,focus);bool off=renderer.start(x,y,w,h,graphics);renderer.drawSky(m,env,playing?playTime:0,projectImage(worldRoot.get("environment").get("skyTexture").str()));
@@ -302,8 +311,8 @@ struct App{
   if(!notice.empty()&&now<noticeUntil){float ww=std::max(180.f,g.textWidth(notice,18.f)+35);R n{(W-ww)/2,H-203,ww,38};g.rect(n,FIELD);g.border(n,ACC);g.center(n,notice,18.f,TEXT);}
   g.flush(W,H);drawImages();eglSwapBuffers(display,surface);
  }
- void play(){paused=false;uiRuntime.clear();joystickX=joystickY=0;uiPressed.clear();if(!playing){backup=objects;auto initial=states(objects);for(auto&o:objects){if(o.raw.get("keyAnimAuto").str()=="Poses"&&o.raw.get("nativeKeyBase").t==J::Obj){auto base=keyBase(o);o.p=base.p;o.rot=base.r;o.s=base.s;}o.vel={};o.animTime=0;auto name=o.raw.get("keyAnimAuto").str();auto&clip=o.raw.get("keyAnims").get(name);if(!name.empty()&&!clip.get("keys").a.empty()){auto v=keyPose(clip,0);o.p=o.p+v.p;o.rot=o.rot+v.r;o.s={o.s.x*v.s.x,o.s.y*v.s.y,o.s.z*v.s.z};}}parentSync(objects,initial);playing=true;lastFrame=0;physicsAccum=playTime=0;}else{objects=backup;playing=false;backup.clear();}}
- void tick(float dt){if(!playing||paused)return;fpsMove(dt);physicsAccum+=dt;float oldTime=playTime;playTime+=dt;stepKeyframes(objects,oldTime,playTime);for(auto&o:objects)if(o.animPlay)o.animTime+=dt*o.animSpeed;int steps=0;while(physicsAccum>=1.f/120&&steps++<8){auto old=states(objects);stepPhysics(objects,1.f/120);for(auto&o:objects)if(physical(o)&&o.physics=="dynamic"&&o.collision!="none"){float ground=-1e9f;for(auto&q:objects)if(q.visible&&nativeTerrain(q)&&q.uid!=o.uid){float h=nativeGround(q,o.p.x,o.p.z);if(std::isfinite(h))ground=std::max(ground,h);}if(ground>-1e8f){auto b=bounds(o);float bottom=b.c.y-b.h.y;if(bottom<ground&&o.vel.y<=0){o.p.y+=ground-bottom;o.vel.y=0;}}}parentSync(objects,old);physicsAccum-=1.f/120;}}
+ void play(){audio.stopAll();paused=false;uiRuntime.clear();joystickX=joystickY=0;uiPressed.clear();if(!playing){backup=objects;auto initial=states(objects);for(auto&o:objects){if(o.raw.get("keyAnimAuto").str()=="Poses"&&o.raw.get("nativeKeyBase").t==J::Obj){auto base=keyBase(o);o.p=base.p;o.rot=base.r;o.s=base.s;}o.vel={};o.animTime=0;auto name=o.raw.get("keyAnimAuto").str();auto&clip=o.raw.get("keyAnims").get(name);if(!name.empty()&&!clip.get("keys").a.empty()){auto v=keyPose(clip,0);o.p=o.p+v.p;o.rot=o.rot+v.r;o.s={o.s.x*v.s.x,o.s.y*v.s.y,o.s.z*v.s.z};}}parentSync(objects,initial);playing=true;lastFrame=0;physicsAccum=playTime=0;uiPlayBackup=worldRoot.get("ui");startSceneAudio();}else{objects=backup;playing=false;backup.clear();if(uiPlayBackup.t==J::Arr)worldRoot["ui"]=uiPlayBackup;}}
+ void tick(float dt){if(!playing||paused)return;fpsMove(dt);stepNativeBehavior(dt);updateSceneAudio();physicsAccum+=dt;float oldTime=playTime;playTime+=dt;stepKeyframes(objects,oldTime,playTime);for(auto&o:objects)if(o.animPlay)o.animTime+=dt*o.animSpeed;int steps=0;while(physicsAccum>=1.f/120&&steps++<8){auto old=states(objects);stepPhysics(objects,1.f/120);for(auto&o:objects)if(physical(o)&&o.physics=="dynamic"&&o.collision!="none"){float ground=-1e9f;for(auto&q:objects)if(q.visible&&nativeTerrain(q)&&q.uid!=o.uid){float h=nativeGround(q,o.p.x,o.p.z);if(std::isfinite(h))ground=std::max(ground,h);}if(ground>-1e8f){auto b=bounds(o);float bottom=b.c.y-b.h.y;if(bottom<ground&&o.vel.y<=0){o.p.y+=ground-bottom;o.vel.y=0;}}}parentSync(objects,old);physicsAccum-=1.f/120;}}
  static void frame(int64_t t,void*data){App*p=(App*)data;if(!p||p!=global)return;p->frameQueued=false;timespec ts{};clock_gettime(CLOCK_MONOTONIC,&ts);p->now=ts.tv_sec+ts.tv_nsec*1e-9;float dt=p->lastFrame>0?clamp(float(p->now-p->lastFrame),0,.05f):0;p->lastFrame=p->now;if(!p->resumed||!p->ready)return;p->tick(dt);if(!p->graphics.fps||!p->lastDraw||p->now-p->lastDraw>=1.0/p->graphics.fps-.0015){if(p->lastDraw&&dt>0){float f=float(1/std::max(.001,p->now-p->lastDraw));p->measuredFPS=p->measuredFPS>0?p->measuredFPS*.9f+f*.1f:f;}p->lastDraw=p->now;p->render();}else{p->schedule();return;}if((p->playing&&!p->paused)||(p->graphics.fpsDisplay&&!p->home&&!p->paused)||p->now<p->noticeUntil)p->schedule();else {p->lastFrame=0;p->lastDraw=0;}}
  void schedule(){if(!frameQueued&&ready&&resumed){frameQueued=true;
 #ifdef __ANDROID__
@@ -312,20 +321,22 @@ struct App{
  AChoreographer_postFrameCallback(AChoreographer_getInstance(),frame,this);
 #endif
 }}
- void change(int group,int ax,float delta){if(!sel()||playing)return;auto before=states(objects);auto&v=component(values(*sel(),group),ax);v=clamp(v+delta,group==2?.001f:-10000.f,10000.f);parentSync(objects,before);dirty=true;}
+ void change(int group,int ax,float delta){if(!sel()||playing||isLocked(*sel()))return;auto before=states(objects);auto&v=component(values(*sel(),group),ax);v=clamp(v+delta,group==2?.001f:-10000.f,10000.f);parentSync(objects,before);dirty=true;}
  static App*global;
 };
 App*App::global=nullptr;
 App* get(ANativeActivity*a){return static_cast<App*>(a->instance);}
 int inputCallback(int,int,void*ptr){App*p=static_cast<App*>(ptr);if(!p||!p->queue)return 0;AInputEvent*e=nullptr;while(AInputQueue_getEvent(p->queue,&e)>=0){if(AInputQueue_preDispatchEvent(p->queue,e))continue;int handled=p->inputEvent(e)?1:0;AInputQueue_finishEvent(p->queue,e,handled);}p->schedule();return 1;}
-void windowCreate(ANativeActivity*a,ANativeWindow*w){auto*p=get(a);if(!p)return;p->teardown();if(p->setup(w)){p->render();p->schedule();}else{__android_log_print(ANDROID_LOG_ERROR,"Proton","EGL initialization failed");p->teardown();}}
+void windowCreate(ANativeActivity*a,ANativeWindow*w){immersiveWindow(a);auto*p=get(a);if(!p)return;p->teardown();if(p->setup(w)){p->render();p->schedule();}else{__android_log_print(ANDROID_LOG_ERROR,"Proton","EGL initialization failed");p->teardown();}}
 void windowDestroy(ANativeActivity*a,ANativeWindow*w){auto*p=get(a);if(p&&p->win==w)p->teardown();}
 void windowResize(ANativeActivity*a,ANativeWindow*){if(auto*p=get(a))p->render();}
 void inputCreate(ANativeActivity*a,AInputQueue*q){auto*p=get(a);if(!p)return;p->queue=q;ALooper*l=ALooper_forThread();if(l)AInputQueue_attachLooper(q,l,ALOOPER_POLL_CALLBACK,inputCallback,p);}
 void inputDestroy(ANativeActivity*a,AInputQueue*q){AInputQueue_detachLooper(q);if(auto*p=get(a);p&&p->queue==q)p->queue=nullptr;}
-void resume(ANativeActivity*a){if(auto*p=get(a)){p->resumed=true;p->lastFrame=0;if(p->importing)p->scanImports();p->schedule();}}
-void pause(ANativeActivity*a){if(auto*p=get(a)){p->resumed=false;if(p->playing)p->play();if(p->dirty)p->save();}}
-void destroy(ANativeActivity*a){if(auto*p=get(a)){if(p->queue){AInputQueue_detachLooper(p->queue);p->queue=nullptr;}if(p->playing)p->play();if(p->dirty)p->save();p->teardown();App::global=nullptr;a->instance=nullptr;delete p;}}
+void resume(ANativeActivity*a){immersiveWindow(a);if(auto*p=get(a)){p->resumed=true;p->lastFrame=0;if(p->importing)p->scanImports();p->schedule();}}
+void windowFocus(ANativeActivity*a,int focused){if(focused){immersiveWindow(a);if(auto*p=get(a))p->schedule();}}
+void configurationChanged(ANativeActivity*a){immersiveWindow(a);if(auto*p=get(a))p->schedule();}
+void pause(ANativeActivity*a){if(auto*p=get(a)){p->resumed=false;p->audio.stopAll();if(p->playing)p->play();if(p->dirty)p->save();}}
+void destroy(ANativeActivity*a){if(auto*p=get(a)){if(p->queue){AInputQueue_detachLooper(p->queue);p->queue=nullptr;}p->audio.stopAll();if(p->playing)p->play();if(p->dirty)p->save();p->teardown();App::global=nullptr;a->instance=nullptr;delete p;}}
 }
 extern "C" __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActivity*a,void*,size_t){
  using namespace proton;auto*p=new App(a);App::global=p;a->instance=p;
@@ -333,5 +344,8 @@ extern "C" __attribute__((visibility("default"))) void ANativeActivity_onCreate(
  a->callbacks->onNativeWindowCreated=windowCreate;a->callbacks->onNativeWindowDestroyed=windowDestroy;
  a->callbacks->onNativeWindowResized=windowResize;a->callbacks->onNativeWindowRedrawNeeded=windowResize;
  a->callbacks->onInputQueueCreated=inputCreate;a->callbacks->onInputQueueDestroyed=inputDestroy;
- ANativeActivity_setWindowFlags(a,AWINDOW_FLAG_FULLSCREEN|AWINDOW_FLAG_KEEP_SCREEN_ON,0);
+#ifdef __ANDROID__
+ a->callbacks->onWindowFocusChanged=windowFocus;a->callbacks->onConfigurationChanged=configurationChanged;
+#endif
+ ANativeActivity_setWindowFlags(a,AWINDOW_FLAG_FULLSCREEN|AWINDOW_FLAG_KEEP_SCREEN_ON,0);immersiveWindow(a);
 }

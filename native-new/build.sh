@@ -10,7 +10,7 @@ TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
 mkdir -p out/lib/{arm64-v8a,armeabi-v7a}
 for abi in arm64-v8a armeabi-v7a; do
   case "$abi" in arm64-v8a) target=aarch64-linux-android30;; *) target=armv7a-linux-androideabi30;; esac
-  "$TC/${target}-clang++" -std=c++17 -O2 -fPIC -shared -fvisibility=hidden -Wl,--no-undefined -Wl,-z,max-page-size=16384 -static-libstdc++ main.cpp -o "out/lib/$abi/libproton.so" -landroid -llog -lEGL -lGLESv2 -ljnigraphics -lz
+  "$TC/${target}-clang++" -std=c++17 -O2 -fPIC -shared -fvisibility=hidden -Wl,--no-undefined -Wl,-z,max-page-size=16384 -static-libstdc++ main.cpp -o "out/lib/$abi/libproton.so" -landroid -llog -lEGL -lGLESv2 -ljnigraphics -lOpenSLES -lz
   "$TC/llvm-readelf" --dyn-syms "out/lib/$abi/libproton.so" |grep ANativeActivity_onCreate
   "$TC/llvm-strip" --strip-unneeded "out/lib/$abi/libproton.so"
 done
