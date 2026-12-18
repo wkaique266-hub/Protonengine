@@ -11,8 +11,13 @@
  enum Cmd{No=0,New,Import,Open,Back,AddGeometry,Save,Assets,Unported,Play,Pause,Stop,Settings,Export,Undo,Redo,Duplicate,Diagnose,Console,ResetCam,
  Root,Geo,UIBranch,Node,DeleteNode,Environment,NodeFold,SelectMode,EditName,CheckActive,Section,Vec,ResetVec,Dropdown,Choose,ColorPick,PhysicsMask,Restitution,Layer,Parent,ParentRot,
  AnimClip,AnimPlay,AnimLoop,AnimSpeed,KeyClip,KeyPlay,ColliderCustom,ColliderValue,ChangeScalar,AssetFolder,AssetSearch,AssetModel,AssetImport,AssetStore,AssetView,Refresh,NewFolder,
- Close,Create,Template,Key,EditCommit,ImportItem,ImportRefresh,ImportPerm,ImportPage,ParentItem,ParentPage,GeomFold,GeomItem,ClearConsole,ContextRename,ContextDelete,ContextDuplicate,ProjectRename,ProjectDelete,ProjectBackup,Confirm,ToggleGizmo,ToggleSky};
+ Close,Create,Template,Key,EditCommit,ImportItem,ImportRefresh,ImportPerm,ImportPage,ParentItem,ParentPage,GeomFold,GeomItem,ClearConsole,ContextRename,ContextDelete,ContextDuplicate,ProjectRename,ProjectDelete,ProjectBackup,Confirm,ToggleGizmo,ToggleSky,GraphDropdown,GraphToggle,EnvToggle,EnvValue,EnvColor,GraphicsScene,GraphicsCache,WorldFxValue,WorldFxToggle,UiNode,UiDelete,UiEdit,UiToggle,KeyBase,KeyTime,KeyRecord,KeyApply,KeyRestore,KeyLoop,KeyDelete,KeySelect,SkyImage};
  enum Modal{None=0,NewProject,Geometry,SettingsBox,ExportBox,ConsoleBox,ChoiceBox,ColorBox,ModelStore,TextBox,ProjectContext,ObjectContext,DeleteConfirm,NotPorted};
+ #include "proton_gizmo.h"
+ #include "proton_graphics_ui.h"
+ #include "proton_worldfx_ui.h"
+ #include "proton_gameui.h"
+ #include "proton_keyframes_ui.h"
  float D(float v)const{return v*U;} float dw()const{return W/U;}float dh()const{return H/U;}
  R dp(float x,float y,float w,float h){return{D(x),D(y),D(w),D(h)};}
  R logical(R r){return{r.x/U,r.y/U,r.w/U,r.h/U};}
@@ -77,7 +82,7 @@
  }
  void drawHierarchy(){R p=logical(left);rect(p.x,p.y,p.w,p.h,PANEL);rect(p.x,p.y,p.w,30,HEADER);rect(p.x,p.y+29,p.w,1,hair);txt(p.x+10,p.y+8,"HIERARCHY",11.5f,rgb(0xcfcfcf),1);
   beginClip(dp(p.x,p.y+30,p.w,std::max(1.f,p.h-30)));float y=p.y+30-hierarchyOffset;branch(6,y,p.w-12,"Cena principal",ix_world,Root,rootOpen);y+=25;if(rootOpen){float begin=y;if(envSelected){rect(18,y,p.w-20,24,SEL);rect(18,y,3,24,ACC);}ico(24,y+4,ix_sun,15,rgb(0xf2cf6b));txt(44,y+5,fit("Skybox e Ambiente",p.w-47,12),12,TEXT);hit(18,y,p.w-20,24,Environment);y+=25;branch(18,y,p.w-21,"Objetos e luzes ("+std::to_string(objects.size())+")",ix_cube,Geo,geoOpen);y+=25;if(geoOpen){std::set<int> seen;for(int i=0;i<int(objects.size());i++)if(objects[i].parent.empty()||std::none_of(objects.begin(),objects.end(),[&](const Obj&o){return o.uid==objects[i].parent;}))drawObjectBranch(i,0,y,30,p.w-31,seen);}
-  rect(12,begin,1,std::max(0.f,y-begin),rgb(0x474747));}int count=worldRoot.get("ui").a.size();branch(6,y,p.w-8,"UI Interface ("+std::to_string(count)+")",ix_touch,UIBranch,uiOpen);y+=25;if(uiOpen){txt(24,y+5,count?std::to_string(count)+" elementos":"Nenhum elemento",10,MUTED);y+=25;}hierarchyMax=std::max(0.f,y+hierarchyOffset-(p.y+p.h));endClip();
+  rect(12,begin,1,std::max(0.f,y-begin),rgb(0x474747));}int count=worldRoot.get("ui").a.size();branch(6,y,p.w-8,"UI Interface ("+std::to_string(count)+")",ix_touch,UIBranch,uiOpen);y+=25;if(uiOpen)drawUiHierarchy(y,p.w);hierarchyMax=std::max(0.f,y+hierarchyOffset-(p.y+p.h));endClip();
  }
  std::string num(float v,int decimals=2){char b[32];snprintf(b,sizeof b,decimals==0?"%.0f":decimals==1?"%.1f":"%.2f",v);std::string s=b;if(decimals){while(s.size()&&s.back()=='0')s.pop_back();if(s.size()&&s.back()=='.')s.pop_back();}return s;}
  void check(float x,float y,bool enabled,int cmd,int arg=0){box(x,y,16,16,enabled?ACC:FIELD,enabled?SEL:rgb(0x1d1d1d),3);if(enabled)ico(x+1,y+1,ix_check,14,rgb(0xe8e8e8));hit(x-8,y-5,32,26,cmd,arg);}
@@ -89,18 +94,20 @@
  void vectors(float x,float&y,float w,Obj&o){const char* names[]={"Position","Rotation","Scale"};const C axis[]={rgb(0xef8f8f),rgb(0x8fd6a0),rgb(0x8eb6f2)};for(int k=0;k<3;k++){txt(x+8,y+5,names[k],10.5f,rgb(0xcccccc));ico(x+w-24,y+1,ix_refresh,14,MUTED);hit(x+w-29,y,29,20,ResetVec,k);float xx=x+8,gap=5,cw=(w-16-2*gap)/3;for(int j=0;j<3;j++){float bx=xx+j*(cw+gap);box(bx,y+21,cw,29,FIELD,BORDER,3);float aw=std::min(18.f,cw*.40f);rect(bx+1,y+22,aw,27,axis[j]);ctr(bx+1,y+22,aw,27,std::string(1,"XYZ"[j]),10,rgb(0x141414),1);txt(bx+aw+3,y+29,fit(num(component(values(o,k),j)),cw-aw-5,11),11,rgb(0xe2e2e2));hit(bx,y+21,cw,29,Vec,k,j);}y+=58;if(k<2)rect(x,y-3,w,1,BORDER);}}
  void drawInspector(){R p=logical(right);rect(p.x,p.y,p.w,p.h,PANEL);rect(p.x,p.y,p.w,44,HEADER);rect(p.x,p.y+43,p.w,1,hair);txt(p.x+10,p.y+16,"INSPECTOR",11.5f,rgb(0xcfcfcf),1);ibtn(p.x+p.w-39,p.y+7,30,30,ix_plus,Unported,4);
   beginClip(dp(p.x,p.y+44,p.w,std::max(1.f,p.h-44)));float y=p.y+54-inspectorOffset,x=p.x+10,w=p.w-20;Obj*o=sel();
-  if(envSelected){if(section(x,y,w,"Céu",0)){rowCheck(x,y,w,"Skybox",worldRoot.get("environment").get("skyEnabled").boolean(true),ToggleSky);selectRow(x,y,w,"Horizonte",worldRoot.get("environment").get("horizon").str("#c2dbf5"),Unported,5);selectRow(x,y,w,"Zênite","#296bc9",Unported,5);}for(int k=1;k<=5;k++){const char* labels[]={"Ciclo dia e noite","Sol, nuvens e estrelas","Neblina","Estilo gráfico","Pós-processamento"};if(section(x,y,w,labels[k-1],k))smallNote(x+3,y,w-6,"Configuração preservada no projeto.");} }
+  if(uiItem()){drawUiInspector(x,y,w,*uiItem());}
+  else if(envSelected){environmentInspector(x,y,w);}
   else if(!o){ctr(p.x,p.y+64,p.w,28,"Selecione um objeto",11,MUTED);y+=30;}
   else{
    box(x,y,w,25,FIELD,rgb(0x212121));txt(x+7,y+7,fit(o->name,w-14,12),12,rgb(0xe2e2e2));hit(x,y,w,25,EditName);y+=30;
    rowCheck(x+8,y,w-16,"Ativo",o->visible,CheckActive);y+=7;
    if(section(x,y,w,"Transforms",0))vectors(x,y,w,*o);y+=7;
+   if(nativeTerrain(*o)||o->kind==14)worldFxInspector(x,y,w,*o);
    if(section(x,y,w,"Material",1)){
     selectRow(x+8,y,w-16,"Surface",o->raw.get("surface").str("default")=="default"?"Padrão · mapas/luzes":o->raw.get("surface").str(),Dropdown,1);
     selectRow(x+8,y,w-16,"Renderização",o->raw.get("renderer").str("normal")=="normal"?"Normal (clássico)":"Filament",Dropdown,2);
     selectRow(x+8,y,w-16,"Shader",o->material=="basic"?"Basic":"Standard",Dropdown,3);
     if(o->kind>=8&&o->kind<=10){numberRow(x+8,y,w-16,"Intensity",o->raw.get("intensity").number(1),ChangeScalar,1);if(o->kind==9)numberRow(x+8,y,w-16,"Range",o->raw.get("range").number(10),ChangeScalar,2);}
-    txt(x+8,y+9,"Color",11,TEXT);C c=o->tintCustom?o->tint:colors[o->color];char b[16];snprintf(b,sizeof b,"#%02x%02x%02x",int(c.r*255),int(c.g*255),int(c.b*255));box(x+53,y+2,w-61,25,c,BORDER);ctr(x+53,y+2,w-61,25,b,11,(c.r+c.g+c.b>1.5)?rgb(0x151515):WHITE);hit(x+53,y,w-61,28,ColorPick);y+=31;smallNote(x+8,y,w-16,"Basic: cor uniforme · Standard: difuso, sem sombras");
+    txt(x+8,y+9,"Color",11,TEXT);C c=o->tintCustom?o->tint:colors[o->color];char b[16];snprintf(b,sizeof b,"#%02x%02x%02x",int(c.r*255),int(c.g*255),int(c.b*255));box(x+53,y+2,w-61,25,c,BORDER);ctr(x+53,y+2,w-61,25,b,11,(c.r+c.g+c.b>1.5)?rgb(0x151515):WHITE);hit(x+53,y,w-61,28,ColorPick);y+=31;numberRow(x+8,y,w-16,"Roughness",o->raw.get("roughness").number(.62),WorldFxValue,5);numberRow(x+8,y,w-16,"Metallic",o->raw.get("metallic").number(0),WorldFxValue,6);smallNote(x+8,y,w-16,"Basic: cor uniforme · Standard: luzes e sombras reais");
    }y+=7;
    if(section(x,y,w,"Physics",2)){
     rowCheck(x+8,y,w-16,"Tecido",o->raw.get("cloth").boolean(),Unported,6);smallNote(x+8,y,w-16,"Deformação elástica da malha no Game. Sem pontos presos; collider permanece rígido.");
@@ -117,7 +124,7 @@
    if(m&&!m->clips.empty()){if(section(x,y,w,"Animations",3)){int idx=std::max(0,std::min(o->animClip,int(m->clips.size())-1));selectRow(x+8,y,w-16,"Clip",m->clips[idx].name,Dropdown,8);rowCheck(x+8,y,w-16,"Play no Game",o->animPlay,AnimPlay);rowCheck(x+8,y,w-16,"Loop",o->animLoop,AnimLoop);numberRow(x+8,y,w-16,"Velocidade",o->animSpeed,AnimSpeed);}y+=7;if(section(x,y,w,"Esqueleto (ossos)",4)){btn(x+6,y+3,w-12,27,"Entrar no modo Skinning",Unported,7);y+=35;}y+=7;}
    if(o->kind==7){if(section(x,y,w,"Camera · Perspective",5)){numberRow(x+8,y,w-16,"FOV °",o->raw.get("cameraFov").number(60),ChangeScalar,4);numberRow(x+8,y,w-16,"Near",o->raw.get("cameraNear").number(.05),ChangeScalar,5);numberRow(x+8,y,w-16,"Far / distância",o->raw.get("cameraFar").number(300),ChangeScalar,6);}y+=7;}
    if(section(x,y,w,"Texturas e Maps",6)){txt(x+8,y+5,"Materiais prontos",11,TEXT,1);btn(x+w-49,y,47,24,"Loja",Unported,8);y+=30;float cw=(w-20)/2;const char* names[]={"Albedo","Normal","Roughness","Metallic","AO","Emissive"};for(int j=0;j<6;j++){float xx=x+7+(j%2)*(cw+6),yy=y+(j/2)*65;box(xx,yy,cw,58,FIELD,BORDER);for(int a=0;a<5;a++)for(int b=0;b<3;b++)if((a+b)%2==0)rect(xx+3+a*(cw-6)/5,yy+3+b*12,(cw-6)/5,12,rgb(0x393939));ctr(xx,yy+38,cw,18,names[j],10,MUTED);hit(xx,yy,cw,58,Unported,8);}y+=195;}y+=7;
-   if(section(x,y,w,"Animação por keyframes",7)){std::string current=o->raw.get("keyAnimAuto").str();btn(x+6,y+3,w-12,27,current.empty()?"Criar giro 360°":current,KeyClip);y+=35;rowCheck(x+8,y,w-16,"Autoplay no Play",!current.empty(),KeyPlay);}y+=7;
+   if(section(x,y,w,"Animação por keyframes",7))keyInspector(x,y,w,*o);y+=7;
    if(section(x,y,w,"Scripts",8)){auto&v=o->raw.get("scripts").a;if(v.empty())smallNote(x+8,y,w-16,"Nenhum script neste objeto");else smallNote(x+8,y,w-16,std::to_string(v.size())+" script(s) preservados no projeto.");btn(x+6,y,w-12,27,"Adicionar script",Unported,9);y+=33;}y+=7;
    if(section(x,y,w,"Organização",9)){std::string pn="Sem pai";for(auto&parent:objects)if(parent.uid==o->parent)pn=parent.name;btn(x+6,y+3,w-12,27,pn,Parent);y+=35;if(!o->parent.empty())rowCheck(x+8,y,w-16,"Seguir rotação",o->parentRotation,ParentRot);}
   }
@@ -141,9 +148,11 @@
  }
  void drawEditor(){beginUi();R l=logical(dividerLeft),r=logical(dividerRight),b=logical(dividerBottom);rect(l.x,l.y,l.w,l.h,rgb(0x2c2c2c));rect(r.x,r.y,r.w,r.h,rgb(0x2c2c2c));rect(l.x+5,l.y+l.h/2-16,2,32,rgb(0x8e8e8e));rect(r.x+5,r.y+r.h/2-16,2,32,rgb(0x8e8e8e));if(assetsOpen){rect(b.x,b.y,b.w,b.h,rgb(0x2c2c2c));rect(b.w/2-20,b.y+6,40,2,rgb(0x8e8e8e));}
   drawToolbar();drawHierarchy();drawInspector();R v=logical(view);beginClip(view);
+  drawGameUI();
   if(!playing){const char* labels[]={"W","S","D"};int modes[]={0,2,1};for(int i=0;i<3;i++){float x=v.x+i*44;box(x+2,v.y+3,40,34,mode==modes[i]?rgb(0x4f5356):rgb(0x3c3c3c),rgb(0x262626),2);rect(x+3,v.y+4,38,1,rgb(0x606060));ctr(x,v.y,44,40,labels[i],12,WHITE,1);hit(x,v.y,44,40,SelectMode,modes[i]);}
-   if(sel()&&sel()->visible&&showGizmo){V3 axes[]={{1,0,0},{0,1,0},{0,0,1}};float x0,y0;if(screen(sel()->p,x0,y0)){for(int i=0;i<3;i++){float x1,y1;if(screen(sel()->p+axes[i]*1.25f,x1,y1)&&view.inside(x1,y1)){g.circle(x1,y1,D(mode==2?3:4),axisColor[i]);}}}}
+   makeGizmo(true);
   }else{round(v.x+v.w-66,v.y+6,60,19,3,C{0,0,0,.55f});ctr(v.x+v.w-66,v.y+6,60,19,paused?"Pausado":"Game",11,WHITE);}
+  if(graphics.fpsDisplay){round(v.x+v.w-72,v.y+28,66,20,3,C{0,0,0,.55f});ctr(v.x+v.w-72,v.y+28,66,20,std::to_string(int(measuredFPS+.5f))+" FPS",11,WHITE);}
   endClip();if(assetsOpen)drawAssets();
  }
  // Modal layers use native hit regions and clipping. Original geometry groups are
@@ -165,10 +174,11 @@
  }
  struct GeomOpt{const char* name;int icon;int kind;};
  std::vector<std::pair<std::string,std::vector<GeomOpt>>> geomGroups(){
- return {{"Organização",{{"Empty / Pivô",ix_empty,6}}},{"UI Interface",{{"Joystick",ix_joystick,-1},{"Slider",ix_slider,-1},{"Touch Area",ix_touch,-1},{"Painel",ix_panel,-1},{"Imagem / Sprite",ix_image,-1},{"Menu pronto (painel + botões)",ix_panel,-1},{"Título",ix_text,-1},{"Barra de vida",ix_slider,-1},{"Mira",ix_touch,-1},{"Inventário",ix_panel,-1},{"Texto",ix_text,-1},{"Botão",ix_button,-1}}},{"UI 3D (no mundo)",{{"Texto 3D",ix_text,-1},{"Barra 3D (vida em cima)",ix_slider,-1},{"Placa com texto",ix_cube,-1}}},{"Câmera",{{"Perspective Camera",ix_camera,7}}},{"Primitivos",{{"Cubo",ix_cube,0},{"Esfera",ix_sphere,1},{"Cápsula",ix_capsule,4},{"Cilindro",ix_cylinder,5},{"Cone",ix_cone,3},{"Plano",ix_plane,2},{"Água com ondas",ix_plane,-1}}},{"Sound",{{"Sound Player",ix_speaker,-1},{"Audio Listener",ix_ear,-1}}},{"Terreno (gerar)",{{"Montanhas",ix_cube,-1},{"Colinas",ix_cube,-1},{"Ilha + água",ix_plane,-1},{"Vale com rio",ix_plane,-1},{"Cânion",ix_cube,-1},{"Planície",ix_plane,-1},{"Dunas",ix_plane,-1},{"Vulcão",ix_cube,-1}}},{"Efeitos (Partículas)",{{"Fogo",ix_sparkle,-1},{"Fumaça",ix_sparkle,-1},{"Explosão",ix_sparkle,-1},{"Explosão pequena",ix_sparkle,-1},{"Faíscas",ix_sparkle,-1},{"Chuva",ix_sparkle,-1},{"Neve",ix_sparkle,-1},{"Poeira",ix_sparkle,-1},{"Sangue",ix_sparkle,-1},{"Magia",ix_sparkle,-1},{"Portal",ix_sparkle,-1},{"Fumaça da arma",ix_sparkle,-1},{"Impacto de bala",ix_sparkle,-1},{"Vapor / névoa",ix_sparkle,-1},{"Folhas caindo",ix_sparkle,-1},{"Vaga-lumes",ix_sparkle,-1}}},{"Lights",{{"Sun Light",ix_sun,8},{"Pontual Light",ix_bulb,9},{"Directional Light",ix_light_dir,10}}}};
+ return {{"Organização",{{"Empty / Pivô",ix_empty,6}}},{"UI Interface",{{"Joystick",ix_joystick,80},{"Slider",ix_slider,81},{"Touch Area",ix_touch,82},{"Painel",ix_panel,83},{"Imagem / Sprite",ix_image,84},{"Menu pronto (painel + botões)",ix_panel,85},{"Título",ix_text,86},{"Barra de vida",ix_slider,87},{"Mira",ix_touch,88},{"Inventário",ix_panel,89},{"Texto",ix_text,90},{"Botão",ix_button,91}}},{"UI 3D (no mundo)",{{"Texto 3D",ix_text,-1},{"Barra 3D (vida em cima)",ix_slider,-1},{"Placa com texto",ix_cube,-1}}},{"Câmera",{{"Perspective Camera",ix_camera,7}}},{"Primitivos",{{"Cubo",ix_cube,0},{"Esfera",ix_sphere,1},{"Cápsula",ix_capsule,4},{"Cilindro",ix_cylinder,5},{"Cone",ix_cone,3},{"Plano",ix_plane,2},{"Água com ondas",ix_plane,30}}},{"Sound",{{"Sound Player",ix_speaker,-1},{"Audio Listener",ix_ear,-1}}},{"Terreno (gerar)",{{"Montanhas",ix_cube,40},{"Colinas",ix_cube,41},{"Ilha + água",ix_plane,42},{"Vale com rio",ix_plane,43},{"Cânion",ix_cube,44},{"Planície",ix_plane,45},{"Dunas",ix_plane,46},{"Vulcão",ix_cube,47}}},{"Efeitos (Partículas)",{{"Fogo",ix_sparkle,60},{"Fumaça",ix_sparkle,61},{"Explosão",ix_sparkle,62},{"Explosão pequena",ix_sparkle,63},{"Faíscas",ix_sparkle,64},{"Chuva",ix_sparkle,65},{"Neve",ix_sparkle,66},{"Poeira",ix_sparkle,67},{"Sangue",ix_sparkle,68},{"Magia",ix_sparkle,69},{"Portal",ix_sparkle,70},{"Fumaça da arma",ix_sparkle,71},{"Impacto de bala",ix_sparkle,72},{"Vapor / névoa",ix_sparkle,73},{"Folhas caindo",ix_sparkle,74},{"Vaga-lumes",ix_sparkle,75}}},{"Lights",{{"Sun Light",ix_sun,8},{"Pontual Light",ix_bulb,9},{"Directional Light",ix_light_dir,10}}}};
  }
  void drawGeometry(){R d=dlg(560,600);titleBox(d,"Adicionar à cena");R clip=dp(d.x,d.y+44,d.w,d.h-44);beginClip(clip);float x=d.x+10,y=d.y+54-geometryOffset,w=d.w-20;auto groups=geomGroups();for(int i=0;i<int(groups.size());i++){bool open=!(geometryFold&(1<<i));ico(x+4,y+8,open?ix_chevron_down:ix_chevron_right,10,MUTED);txt(x+20,y+7,groups[i].first,12,TEXT,1);hit(x,y,w,27,GeomFold,i);y+=28;if(open){int cols=std::max(1,int((w-12+6)/102));float cw=(w-16-(cols-1)*6)/cols;int k=0;for(auto&o:groups[i].second){float xx=x+8+(k%cols)*(cw+6),yy=y+(k/cols)*69;box(xx,yy,cw,63,PANEL,BORDER,3);ico(xx+cw/2-12,yy+8,o.icon,24,aColor);ctr(xx+2,yy+35,cw-4,24,fit(o.name,cw-8,10.5f),10.5f,TEXT);hit(xx,yy,cw,63,GeomItem,o.kind);k++;}y+=((k+cols-1)/cols)*69;}y+=5;}smallNote(x+3,y,w-6,"Standard recebe luzes · Basic mantém a cor uniforme.");geometryMax=std::max(0.f,y+geometryOffset-d.y-d.h);endClip();}
- std::vector<std::string> choiceItems(){if(dropdown==1)return{"Padrão · mapas/luzes","Água estilizada","Metal polido estilizado","Toon estilizado","Vidro transparente","Espelho / cromado"};if(dropdown==2)return{"Normal (clássico)","Filament (realista, só este objeto)"};if(dropdown==3)return{"Basic","Standard"};if(dropdown==4)return{"0","1","2","3","4","5","6","7"};if(dropdown==5)return{"Sem física","Estático","Dinâmico"};if(dropdown==6)return{"Sem colisão","Caixa automática","Model Collider (forma)"};if(dropdown==7)return{"Rigidbody","CharacterBody"};if(dropdown==8&&sel()){auto*m=getModel(sel()->modelPath);std::vector<std::string> r;if(m)for(auto&c:m->clips)r.push_back(c.name);return r;}return{};}
+ std::vector<std::string> skyImages;
+ std::vector<std::string> choiceItems(){if(dropdown==202){std::vector<std::string> r;for(auto&x:skyImages)r.push_back(x.empty()?"Céu procedural":std::filesystem::path(x).filename().string());return r;}if(dropdown>=100)return moreChoices(dropdown);if(dropdown==1)return{"Padrão · mapas/luzes","Água estilizada","Metal polido estilizado","Toon estilizado","Vidro transparente","Espelho / cromado"};if(dropdown==2)return{"Normal (clássico)","Filament (realista, só este objeto)"};if(dropdown==3)return{"Basic","Standard"};if(dropdown==4)return{"0","1","2","3","4","5","6","7"};if(dropdown==5)return{"Sem física","Estático","Dinâmico"};if(dropdown==6)return{"Sem colisão","Caixa automática","Model Collider (forma)"};if(dropdown==7)return{"Rigidbody","CharacterBody"};if(dropdown==8&&sel()){auto*m=getModel(sel()->modelPath);std::vector<std::string> r;if(m)for(auto&c:m->clips)r.push_back(c.name);return r;}return{};}
  int choicePage=0;
  void drawChoice(){auto list=choiceItems();R d=dlg(360,55+std::min(7,int(list.size()))*33+40);titleBox(d,"Selecionar");for(int j=0;j<7&&choicePage*7+j<int(list.size());j++){float y=d.y+49+j*33;btn(d.x+10,y,d.w-20,30,list[choicePage*7+j],Choose,choicePage*7+j);}if(list.size()>7){btn(d.x+10,d.y+d.h-36,65,28,"Anterior",ImportPage,-1);btn(d.x+d.w-75,d.y+d.h-36,65,28,"Próximo",ImportPage,1);}}
  void drawModelStore(){R d=dlg(690,600);titleBox(d,"Loja · Modelos 3D");float top=d.y+48,body=d.h-85;int cols=std::max(2,int((d.w-16)/110)),rows=std::max(1,int(body/94)),per=cols*rows;float cw=(d.w-20-(cols-1)*6)/cols;assetPage=std::min(assetPage,std::max(0,(int(catalog.size())-1)/per));for(int i=0;i<per&&assetPage*per+i<int(catalog.size());i++){int k=assetPage*per+i;float x=d.x+10+(i%cols)*(cw+6),y=top+(i/cols)*94;box(x,y,cw,90,FIELD,BORDER,4);std::string name=baseName(catalog[k]);auto t=thumbnail("proton-thumbs/"+name+".jpg");if(t)image(dp(x+cw/2-28,y+4,56,56),"proton-thumbs/"+name+".jpg");else ico(x+cw/2-16,y+16,ix_model,32,aColor);ctr(x+2,y+61,cw-4,25,fit(name,cw-7,10),10,TEXT);hit(x,y,cw,90,AssetModel,k,1);}
@@ -179,7 +189,7 @@
  void drawOverlays(){if(!modal&&!importing&&!parentPicker)return;veil();if(importing){drawImport();return;}if(parentPicker){drawParentPicker();return;}if(modal==NewProject){drawNewProject();return;}if(modal==Geometry){drawGeometry();return;}if(modal==ChoiceBox){drawChoice();return;}if(modal==ModelStore){drawModelStore();return;}
   if(modal==TextBox){float w=std::min(420.f,dw()-24),x=(dw()-w)/2;R d={x,8,w,dh()*.45f};titleBox(d,editKind==1?"Renomear objeto":editKind==2?"Pesquisar assets":editKind==3?"Nova pasta":editKind==4?"Renomear projeto":"Editar valor");box(x+12,59,w-24,39,FIELD,ACC);txt(x+21,73,fit(editText+"|",w-42,15),15,WHITE);btn(x+w-99,107,88,28,"Salvar",EditCommit,0,true);drawKeyboard(dh()*.50f);return;}
   if(modal==ColorBox){R d=dlg(310,220);titleBox(d,"Color");for(int j=0;j<18;j++){C cols[]={rgb(0xffffff),rgb(0xe1e1e1),rgb(0x909090),rgb(0x333333),rgb(0x111111),rgb(0xff4a4a),rgb(0xffb04a),rgb(0xf3e04c),rgb(0x89cf5d),rgb(0x35b570),rgb(0x41b2c9),rgb(0x408de9),rgb(0x6e5de3),rgb(0xa762c3),rgb(0xf18aca),rgb(0x6d4b31),rgb(0x997a64),rgb(0xd6a985)};float x=d.x+12+(j%6)*((d.w-24)/6),y=d.y+53+(j/6)*43;box(x,y,(d.w-24)/6-4,39,cols[j],BORDER);hit(x,y,(d.w-24)/6-4,39,Choose,j);}return;}
-  if(modal==SettingsBox){R d=dlg(420,260);titleBox(d,"Configurações");float y=d.y+55;rowCheck(d.x+14,y,d.w-28,"Exibir gizmos",showGizmo,ToggleGizmo);rowCheck(d.x+14,y,d.w-28,"Skybox",worldRoot.get("environment").get("skyEnabled").boolean(true),ToggleSky);btn(d.x+14,y+7,d.w-28,30,"Restaurar câmera",ResetCam);txt(d.x+14,y+51,"EGL · OpenGL ES 2.0 · NativeActivity",12,MUTED);return;}
+  if(modal==SettingsBox){drawGraphics();return;}
   if(modal==ExportBox){R d=dlg(450,180);titleBox(d,"Exportar projeto Android experimental");txt(d.x+12,d.y+58,"Exportar os arquivos do projeto Proton (.zip)",12,TEXT);btn(d.x+12,d.y+90,d.w-24,32,"Exportar ZIP",Export,1,true,ix_download);txt(d.x+12,d.y+137,"Exportação de APK de jogo ainda não migrada.",11,MUTED);return;}
   if(modal==ConsoleBox){R d=dlg(560,600);titleBox(d,"Console");int n=std::max(1,int((d.h-90)/21));int start=std::max(0,int(logs.size())-n);for(int i=start;i<int(logs.size());i++)txt(d.x+14,d.y+55+(i-start)*21,fit(logs[i],d.w-28,12),12,TEXT);btn(d.x+12,d.y+d.h-34,86,27,"Limpar",ClearConsole);return;}
   if(modal==ProjectContext||modal==ObjectContext){bool pr=modal==ProjectContext;R d=dlg(245,pr?177:210);titleBox(d,pr?"Projeto":"Objeto");btn(d.x+10,d.y+49,d.w-20,32,"Renomear",pr?ProjectRename:ContextRename);btn(d.x+10,d.y+85,d.w-20,32,pr?"Criar backup":"Duplicar",pr?ProjectBackup:ContextDuplicate);if(!pr)btn(d.x+10,d.y+121,d.w-20,32,"Definir objeto pai",Parent);btn(d.x+10,d.y+(pr?121:157),d.w-20,32,"Deletar",pr?ProjectDelete:ContextDelete);return;}
@@ -190,19 +200,19 @@
  void duplicateObject(){if(!sel()||playing)return;if(objects.size()>=maxObjs){message("Limite de objetos");return;}checkpoint();Obj copy=*sel();copy.id=nextId++;copy.uid=makeUid();copy.name+=" (cópia)";copy.p.x+=.75f;objects.push_back(copy);selected=int(objects.size())-1;dirty=true;modal=None;message("Objeto duplicado");}
  void deleteObject(int index){if(playing||index<0||index>=int(objects.size()))return;checkpoint();std::string id=objects[index].uid;for(auto&o:objects)if(o.parent==id)o.parent.clear();objects.erase(objects.begin()+index);selected=-1;inspectorOffset=0;dirty=true;message("Objeto excluído");}
  void backHome(){if(playing)play();if(dirty&&!save()){message("Erro ao salvar");return;}home=true;readProjects();homeOffset=0;modal=None;}
- void choose(int i){if(!sel()||playing){modal=None;return;}auto&o=*sel();checkpoint();if(modal==ColorBox){const unsigned vals[]={0xffffff,0xe1e1e1,0x909090,0x333333,0x111111,0xff4a4a,0xffb04a,0xf3e04c,0x89cf5d,0x35b570,0x41b2c9,0x408de9,0x6e5de3,0xa762c3,0xf18aca,0x6d4b31,0x997a64,0xd6a985};if(i>=0&&i<18){o.tint=rgb(vals[i]);o.tintCustom=true;}dirty=true;modal=None;return;}
-  switch(dropdown){case 1:if(i!=0){modal=NotPorted;return;}o.raw["surface"]="default";break;case 2:if(i==1){modal=NotPorted;return;}o.raw["renderer"]="normal";break;case 3:o.material=i==0?"basic":"standard";break;case 4:o.layer=std::max(0,std::min(7,i));break;case 5:o.physics=i==0?"none":i==1?"static":"dynamic";o.dynamic=i==2;break;case 6:o.collision=i==0?"none":i==1?"auto":"mesh";break;case 7:o.bodyMode=i?"characterbody":"rigidbody";break;case 8:o.animClip=i;break;}dirty=true;modal=None;
+ void choose(int i){if(dropdown==202&&modal==ChoiceBox){if(i>=0&&i<int(skyImages.size())){auto p=skyImages[i];if(!p.empty()&&p.front()=='/'){std::string dest="textures/"+std::filesystem::path(p).filename().string();auto data=pio::read(p,24*1024*1024);if(data.empty()||!pio::safePath(dest)||!pio::write(projectDir(project)+"/assets/"+dest,data)){message("Falha ao copiar imagem");modal=None;return;}p=dest;}worldRoot["environment"]["skyTexture"]=p;dirty=true;}modal=None;return;}if(dropdown>=100&&modal==ChoiceBox){graphChoice(i);return;}if(!sel()||playing){modal=None;return;}auto&o=*sel();checkpoint();if(modal==ColorBox){const unsigned vals[]={0xffffff,0xe1e1e1,0x909090,0x333333,0x111111,0xff4a4a,0xffb04a,0xf3e04c,0x89cf5d,0x35b570,0x41b2c9,0x408de9,0x6e5de3,0xa762c3,0xf18aca,0x6d4b31,0x997a64,0xd6a985};if(i>=0&&i<18){o.tint=rgb(vals[i]);o.tintCustom=true;}dirty=true;modal=None;return;}
+  switch(dropdown){case 1:{const char* a[]={"default","water","metal","toon","glass","mirror"};if(i>=0&&i<6)o.raw["surface"]=a[i];break;}case 2:if(i==1){modal=NotPorted;return;}o.raw["renderer"]="normal";break;case 3:o.material=i==0?"basic":"standard";break;case 4:o.layer=std::max(0,std::min(7,i));break;case 5:o.physics=i==0?"none":i==1?"static":"dynamic";o.dynamic=i==2;break;case 6:o.collision=i==0?"none":i==1?"auto":"mesh";break;case 7:o.bodyMode=i?"characterbody":"rigidbody";break;case 8:o.animClip=i;break;}dirty=true;modal=None;
  }
  const char* scalarName(int k){const char* a[]={"","intensity","range","mass","cameraFov","cameraNear","cameraFar"};return a[std::min(6,std::max(0,k))];}
  float scalarDefault(int k){const float a[]={0,1,10,0,60,.05f,300};return a[std::min(6,std::max(0,k))];}
- void applyEdit(){std::string val=editText;keyboard=false;modal=None;if(editKind==2){assetQuery=val;assetsOffset=0;return;}if(editKind==3){if(val.empty()||!pio::safePath(val)||val.find('/')!=std::string::npos){message("Nome inválido");return;}std::string f=projectDir(project)+"/assets/"+(assetFolder?std::string(folderTitle(assetFolder))+"/":"")+val;std::error_code ec;std::filesystem::create_directories(f,ec);if(ec)message("Erro ao criar pasta");else{refreshAssets();message("Pasta criada");}return;}if(editKind==4){if(!val.empty()){pio::atomic(projectDir(contextIndex)+"/.name",val);readProjects();}return;}if(!sel()||playing)return;auto&o=*sel();if(editKind==1){if(!val.empty()){checkpoint();o.name=val;dirty=true;}return;}try{size_t end=0;float v=std::stof(val,&end);if(end!=val.size()||!std::isfinite(v))throw 0;checkpoint();if(editKind>=100&&editKind<=108){int j=editKind-100;auto before=states(objects);component(values(o,j/3),j%3)=clamp(v,j/3==2?.001f:-10000,10000);parentSync(objects,before);}else if(editKind==110)o.mask=std::max(0,std::min(255,int(v)));else if(editKind==111)o.restitution=clamp(v,0,1);else if(editKind==112)o.animSpeed=clamp(v,0,5);else if(editKind>=120&&editKind<126){int j=editKind-120;component(j<3?o.colSize:o.colOff,j%3)=j<3?clamp(v,.02f,1000):clamp(v,-1000,1000);}else if(editKind>=131&&editKind<=136){int k=editKind-130;v=k==4?clamp(v,20,140):k==5?clamp(v,.01,20):k==6?clamp(v,10,5000):clamp(v,0,100000);o.raw[scalarName(k)]=double(v);}dirty=true;}catch(...){message("Valor inválido");}}
- void keyInput(int k){std::string&v=modal==NewProject?projectDraft:editText;if(k==13){if(modal==NewProject)keyboard=false;else applyEdit();return;}if(k==8){if(!v.empty()){size_t i=v.size()-1;while(i>0&&(static_cast<unsigned char>(v[i])&0xc0)==0x80)i--;v.resize(i);}}else if(k>=32&&k<127&&v.size()<60){if(editKind>=100&&modal==TextBox&&((k<'0'||k>'9')&&k!='-'&&k!='.'))return;char c=char(k);if(!(editKind>=100&&modal==TextBox)&&c>='A'&&c<='Z'&&!v.empty()&&v.back()!=' ')c+=32;v+=c;}}
+ void applyEdit(){std::string val=editText;keyboard=false;modal=None;if(editKind==280){try{keyTime=clamp(std::stof(editText),0,600);}catch(...){message("Tempo inválido");}return;}if(envEdit()||worldFxEdit()||applyUiEdit())return;if(editKind==2){assetQuery=val;assetsOffset=0;return;}if(editKind==3){if(val.empty()||!pio::safePath(val)||val.find('/')!=std::string::npos){message("Nome inválido");return;}std::string f=projectDir(project)+"/assets/"+(assetFolder?std::string(folderTitle(assetFolder))+"/":"")+val;std::error_code ec;std::filesystem::create_directories(f,ec);if(ec)message("Erro ao criar pasta");else{refreshAssets();message("Pasta criada");}return;}if(editKind==4){if(!val.empty()){pio::atomic(projectDir(contextIndex)+"/.name",val);readProjects();}return;}if(!sel()||playing)return;auto&o=*sel();if(editKind==1){if(!val.empty()){checkpoint();o.name=val;dirty=true;}return;}try{size_t end=0;float v=std::stof(val,&end);if(end!=val.size()||!std::isfinite(v))throw 0;checkpoint();if(editKind>=100&&editKind<=108){int j=editKind-100;auto before=states(objects);component(values(o,j/3),j%3)=clamp(v,j/3==2?.001f:-10000,10000);parentSync(objects,before);}else if(editKind==110)o.mask=std::max(0,std::min(255,int(v)));else if(editKind==111)o.restitution=clamp(v,0,1);else if(editKind==112)o.animSpeed=clamp(v,0,5);else if(editKind>=120&&editKind<126){int j=editKind-120;component(j<3?o.colSize:o.colOff,j%3)=j<3?clamp(v,.02f,1000):clamp(v,-1000,1000);}else if(editKind>=131&&editKind<=136){int k=editKind-130;v=k==4?clamp(v,20,140):k==5?clamp(v,.01,20):k==6?clamp(v,10,5000):clamp(v,0,100000);o.raw[scalarName(k)]=double(v);}dirty=true;}catch(...){message("Valor inválido");}}
+ void keyInput(int k){std::string&v=modal==NewProject?projectDraft:editText;if(k==13){if(modal==NewProject)keyboard=false;else applyEdit();return;}if(k==8){if(!v.empty()){size_t i=v.size()-1;while(i>0&&(static_cast<unsigned char>(v[i])&0xc0)==0x80)i--;v.resize(i);}}else if(k>=32&&k<127&&v.size()<60){if(editKind>=100&&(editKind<230||(editKind>=250&&editKind<281)||editKind>=310)&&modal==TextBox&&((k<'0'||k>'9')&&k!='-'&&k!='.'))return;char c=char(k);if(!(editKind>=100&&modal==TextBox)&&c>='A'&&c<='Z'&&!v.empty()&&v.back()!=' ')c+=32;v+=c;}}
  void dispatch(Hit h){int cmd=h.cmd,arg=h.arg,aux=h.aux;if(cmd==No)return;
   switch(cmd){
    case Close:closeOverlay();return;
    case New:projectDraft="";templateChoice=0;keyboard=false;modal=NewProject;return;
    case Template:templateChoice=1-templateChoice;return;
-   case Create:if(templateChoice){message("Template FPS: cenário e câmera; scripts de toque ainda não migrados.");}modal=None;keyboard=false;create(projectDraft.empty()?"Meu universo":projectDraft,templateChoice);return;
+   case Create:modal=None;keyboard=false;create(projectDraft.empty()?"Meu universo":projectDraft,templateChoice);return;
    case Import:importing=true;importModelMode=false;scanImports();return;
    case Open:load(arg);assetsOpen=false;refreshAssets();return;
    case Back:backHome();return;
@@ -213,7 +223,15 @@
    case Play:if(!playing)play();else paused=false;return;
    case Pause:if(playing)paused=!paused;return;
    case Stop:if(playing)play();return;
-   case Settings:modal=SettingsBox;return;
+   case Settings:settingsOffset=0;modal=SettingsBox;return;
+   case GraphDropdown:dropdown=arg;choicePage=0;modal=ChoiceBox;return;
+   case GraphToggle:graphToggle(arg);return;
+   case EnvToggle:{const char*k=envBool(arg);worldRoot["environment"][k]=!worldRoot.get("environment").get(k).boolean(envBoolDefault(arg));dirty=true;return;}
+   case EnvValue:{auto e=envNumbers(arg);edit(200+arg,num(worldRoot.get("environment").get(e.key).number(e.def)));return;}
+   case EnvColor:edit(230+arg,worldRoot.get("environment").get(envColorKey(arg)).str(envColorDefault(arg)).substr(1));return;
+   case GraphicsScene:realismScene();return;
+   case GraphicsCache:clearModels();message("Cache de modelos limpo");return;
+   case SkyImage:skyImages.clear();skyImages.push_back("");{std::error_code ec;for(auto&i:std::filesystem::recursive_directory_iterator(projectDir(project)+"/assets",ec)){if(ec)break;if(!i.is_regular_file()||i.is_symlink())continue;std::string p=i.path().extension().string();std::transform(p.begin(),p.end(),p.begin(),[](unsigned char c){return std::tolower(c);});if(p==".png"||p==".jpg"||p==".jpeg")skyImages.push_back(i.path().lexically_relative(projectDir(project)+"/assets").generic_string());if(skyImages.size()>=100)break;}for(auto&i:std::filesystem::directory_iterator(downloadDir(),ec)){if(ec)break;if(!i.is_regular_file()||i.is_symlink())continue;auto p=i.path().extension().string();std::transform(p.begin(),p.end(),p.begin(),[](unsigned char c){return std::tolower(c);});if(p==".png"||p==".jpg"||p==".jpeg")skyImages.push_back(i.path().string());if(skyImages.size()>=100)break;}}dropdown=202;choicePage=0;modal=ChoiceBox;return;
    case Export:if(arg){modal=None;exportProject();}else modal=ExportBox;return;
    case Undo:restore(false);return;
    case Redo:restore(true);return;
@@ -226,10 +244,14 @@
    case Root:rootOpen=!rootOpen;return;
    case Geo:geoOpen=!geoOpen;return;
    case UIBranch:uiOpen=!uiOpen;return;
-   case Node:if(!playing&&arg>=0&&arg<int(objects.size())){selected=arg;envSelected=false;inspectorOffset=0;}return;
+   case UiNode:if(!playing){uiSelected=arg;selected=-1;envSelected=false;inspectorOffset=0;}return;
+   case UiDelete:if(!playing&&arg>=0&&arg<int(worldRoot.get("ui").a.size())){auto&v=worldRoot["ui"].a;auto id=v[arg].get("id").str();v.erase(v.begin()+arg);for(auto&u:v)if(u.get("parent").str()==id)u["parent"]="";uiSelected=-1;dirty=true;}return;
+   case UiEdit:editUI(arg);return;
+   case UiToggle:if(auto*o=uiItem()){(*o)["visible"]=!o->get("visible").boolean(true);dirty=true;}return;
+   case Node:if(!playing&&arg>=0&&arg<int(objects.size())){uiSelected=-1;selected=arg;envSelected=false;inspectorOffset=0;}return;
    case NodeFold:if(arg>=0&&arg<int(objects.size())){auto id=objects[arg].uid;if(!collapsedParents.erase(id))collapsedParents.insert(id);}return;
    case DeleteNode:if(!playing){contextIndex=arg;modal=DeleteConfirm;}return;
-   case Environment:envSelected=true;selected=-1;inspectorOffset=0;return;
+   case Environment:uiSelected=-1;envSelected=true;selected=-1;inspectorOffset=0;return;
    case SelectMode:mode=arg;return;
    case EditName:if(modal==NewProject){keyboard=true;return;}if(sel()&&!playing)edit(1,sel()->name);return;
    case Section:sectionFold^=1<<arg;return;
@@ -252,7 +274,7 @@
    case ParentPage:parentPage=std::max(0,parentPage+arg);return;
    case ParentItem:if(sel()&&!playing){checkpoint();sel()->parent=arg<0?"":objects[arg].uid;sel()->parentRotation=true;dirty=true;}parentPicker=false;return;
    case GeomFold:geometryFold^=1<<arg;return;
-   case GeomItem:if(arg<0){modal=NotPorted;return;}if(!playing){add(arg);sel()->tint=WHITE;sel()->tintCustom=true;modal=None;envSelected=false;inspectorOffset=0;}return;
+   case GeomItem:if(arg<0){modal=NotPorted;return;}if(!playing){if(arg>=80&&arg<92){addUI(arg-80);modal=None;return;}if(arg>=30){uiSelected=-1;createWorldFx(arg);modal=None;envSelected=false;inspectorOffset=0;return;}uiSelected=-1;add(arg);sel()->tint=WHITE;sel()->tintCustom=true;modal=None;envSelected=false;inspectorOffset=0;}return;
    case Key:keyInput(arg);return;
    case EditCommit:applyEdit();return;
    case ClearConsole:logs.clear();return;
@@ -264,23 +286,33 @@
    case Confirm:modal=None;if(home){if(contextIndex>0){std::error_code ec;std::filesystem::remove_all(projectDir(contextIndex),ec);readProjects();message(ec?"Falha ao deletar":"Projeto deletado");}}else deleteObject(contextIndex);return;
   }
   auto*o=sel();if(!o||playing)return;
-  switch(cmd){case CheckActive:checkpoint();o->visible=!o->visible;dirty=true;break;
+  switch(cmd){case WorldFxValue:{auto f=worldFxField(arg);edit(250+arg,num(o->raw.get(f).number(worldFxDefault(arg))));break;}
+   case WorldFxToggle:{const char*k=arg?"particlePlay":"particleLoop";checkpoint();o->raw[k]=!o->raw.get(k).boolean(true);dirty=true;break;}
+   case CheckActive:checkpoint();o->visible=!o->visible;dirty=true;break;
    case Vec:edit(100+arg*3+aux,num(component(values(*o,arg),aux)));break;
    case ResetVec:{checkpoint();auto before=states(objects);values(*o,arg)=arg==2?V3{1,1,1}:V3{};parentSync(objects,before);dirty=true;break;}
    case PhysicsMask:edit(110,std::to_string(o->mask));break;
    case Restitution:edit(111,num(o->restitution));break;
-   case ChangeScalar:if(arg<=3){modal=NotPorted;break;}edit(130+arg,num(o->raw.get(scalarName(arg)).number(scalarDefault(arg))));break;
+   case ChangeScalar:if(arg==3){modal=NotPorted;break;}edit(130+arg,num(o->raw.get(scalarName(arg)).number(scalarDefault(arg))));break;
    case ColliderCustom:checkpoint();o->customCollider=!o->customCollider;dirty=true;break;
    case ColliderValue:edit(120+arg,num(component(arg<3?o->colSize:o->colOff,arg%3)));break;
    case ParentRot:checkpoint();o->parentRotation=!o->parentRotation;dirty=true;break;
    case AnimPlay:checkpoint();o->animPlay=!o->animPlay;dirty=true;break;
    case AnimLoop:checkpoint();o->animLoop=!o->animLoop;dirty=true;break;
    case AnimSpeed:edit(112,num(o->animSpeed));break;
+   case KeyBase:defineKeyBase();break;
+   case KeyTime:edit(280,num(keyTime));break;
+   case KeyRecord:recordKey();break;
+   case KeyApply:applyKeyPose(false);break;
+   case KeyRestore:applyKeyPose(true);break;
+   case KeyDelete:deleteKey();break;
+   case KeyLoop:checkpoint();o->raw["keyAnims"]["Poses"]["loop"]=!o->raw.get("keyAnims").get("Poses").get("loop").boolean();dirty=true;break;
+   case KeySelect:{auto&keys=o->raw.get("keyAnims").get("Poses").get("keys").a;if(arg>=0&&arg<int(keys.size())){keyTime=keys[arg].get("t").number();applyKeyPose(false);}break;}
    case KeyClip:{checkpoint();auto&clips=o->raw.get("keyAnims").o;auto current=o->raw.get("keyAnimAuto").str();if(clips.empty()){o->raw["keyAnims"]["Giro"]=pj::parse(R"json({"keys":[{"t":0,"r":[0,0,0]},{"t":2,"r":[0,360,0]}],"loop":true,"ease":false,"speed":1})json");o->raw["keyAnimAuto"]="Giro";}else{auto it=clips.find(current);if(it==clips.end()||++it==clips.end())it=clips.begin();o->raw["keyAnimAuto"]=it->first;}dirty=true;break;}
    case KeyPlay:{auto&clips=o->raw.get("keyAnims").o;if(!clips.empty()){checkpoint();o->raw["keyAnimAuto"]=o->raw.get("keyAnimAuto").str().empty()?clips.begin()->first:"";dirty=true;}break;}
   }
  }
- void tap(float x,float y){Hit h=findHit(x,y);if(h.cmd!=No){dispatch(h);return;}if(modal||importing||parentPicker||home||playing)return;if(view.inside(x,y)){int best=-1;float score=D(24)*D(24);for(int i=0;i<int(objects.size());i++){if(objects[i].kind==2||!objects[i].visible)continue;float xx,yy;if(screen(objects[i].p,xx,yy)){float d=(x-xx)*(x-xx)+(y-yy)*(y-yy);if(d<score){score=d;best=i;}}}selected=best;envSelected=false;inspectorOffset=0;}}
+ void tap(float x,float y){Hit h=findHit(x,y);if(h.cmd!=No){dispatch(h);return;}if(modal||importing||parentPicker||home||playing)return;if(view.inside(x,y)){int best=-1;float score=D(24)*D(24);for(int i=0;i<int(objects.size());i++){if(objects[i].kind==2||!objects[i].visible)continue;float xx,yy;if(screen(objects[i].p,xx,yy)){float d=(x-xx)*(x-xx)+(y-yy)*(y-yy);if(d<score){score=d;best=i;}}}uiSelected=-1;selected=best;envSelected=false;inspectorOffset=0;}}
  double monotonic(){timespec t{};clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec*1e-9;}
  bool inputEvent(AInputEvent*e){
   if(AInputEvent_getType(e)==AINPUT_EVENT_TYPE_KEY){int k=AKeyEvent_getKeyCode(e);if(AKeyEvent_getAction(e)!=AKEY_EVENT_ACTION_UP)return false;if(k==AKEYCODE_BACK){if(keyboard){keyboard=false;if(modal==TextBox)closeOverlay();return true;}if(modal||importing||parentPicker){closeOverlay();return true;}if(!home){backHome();return true;}return false;}
@@ -289,14 +321,15 @@
 #endif
    return false;}
   if(AInputEvent_getType(e)!=AINPUT_EVENT_TYPE_MOTION||ratio<=0)return false;int act=AMotionEvent_getAction(e)&AMOTION_EVENT_ACTION_MASK;size_t n=AMotionEvent_getPointerCount(e);if(!n)return true;float x=AMotionEvent_getX(e,0)/ratio,y=AMotionEvent_getY(e,0)/ratio;
-  if(act==AMOTION_EVENT_ACTION_DOWN){touchX=lastX=x;touchY=lastY=y;pressTime=monotonic();drag=false;pinch=0;dragGroup=dragAxis=gizmoAxis=-1;dragPanel=0;gestureVertical=false;editStarted=false;Hit h=findHit(x,y);inViewport=!home&&!modal&&!importing&&!parentPicker&&view.inside(x,y)&&h.cmd==No;
-   if(modal==Geometry)dragPanel=9;else if(modal||importing||parentPicker){}else if(home)dragPanel=8;else if(dividerLeft.inside(x,y))dragPanel=1;else if(dividerRight.inside(x,y))dragPanel=2;else if(assetsOpen&&dividerBottom.inside(x,y))dragPanel=3;else if(y<D(40)&&x<W/2-D(65))dragPanel=4;else if(y<D(40)&&x>W/2+D(65))dragPanel=5;else if(left.inside(x,y))dragPanel=6;else if(right.inside(x,y))dragPanel=7;else if(assetsOpen&&bottom.inside(x,y))dragPanel=10;
+  if(act==AMOTION_EVENT_ACTION_DOWN){touchX=lastX=x;touchY=lastY=y;pressTime=monotonic();drag=false;pinch=0;pinching=false;dragGroup=dragAxis=gizmoAxis=-1;dragPanel=0;gestureVertical=false;editStarted=false;uiDragging=-1;lookDrag=false;Hit h=findHit(x,y);inViewport=!home&&!modal&&!importing&&!parentPicker&&view.inside(x,y)&&h.cmd==No;
+   if(modal==Geometry)dragPanel=9;else if(modal==SettingsBox)dragPanel=11;else if(modal||importing||parentPicker){}else if(home)dragPanel=8;else if(dividerLeft.inside(x,y))dragPanel=1;else if(dividerRight.inside(x,y))dragPanel=2;else if(assetsOpen&&dividerBottom.inside(x,y))dragPanel=3;else if(y<D(40)&&x<W/2-D(65))dragPanel=4;else if(y<D(40)&&x>W/2+D(65))dragPanel=5;else if(left.inside(x,y))dragPanel=6;else if(right.inside(x,y))dragPanel=7;else if(assetsOpen&&bottom.inside(x,y))dragPanel=10;
    if(!home&&!modal&&!importing&&!parentPicker&&!playing&&sel()){
     if(h.cmd==Vec){dragGroup=h.arg;dragAxis=h.aux;}
-    if(inViewport&&showGizmo&&sel()->visible){V3 axes[]={{1,0,0},{0,1,0},{0,0,1}};float d=D(12)*D(12);for(int i=0;i<3;i++){float x1,y1;if(screen(sel()->p+axes[i]*1.25f,x1,y1)){float v=(x-x1)*(x-x1)+(y-y1)*(y-y1);if(v<d){d=v;gizmoAxis=i;}}}}
-   }}
-  else if(act==AMOTION_EVENT_ACTION_POINTER_DOWN){drag=true;pinch=0;dragGroup=dragAxis=gizmoAxis=-1;}
-  else if(act==AMOTION_EVENT_ACTION_MOVE){if(n>=2&&inViewport){float dx=x-AMotionEvent_getX(e,1)/ratio,dy=y-AMotionEvent_getY(e,1)/ratio,d=sqrtf(dx*dx+dy*dy);if(pinch>1&&d>1)dist=clamp(dist*pinch/d,2.7,35);pinch=d;drag=true;}else{
+    if(inViewport&&showGizmo&&sel()->visible)gizmoAxis=pickGizmo(x,y);
+   }}  if(act==AMOTION_EVENT_ACTION_DOWN&&inViewport&&gizmoAxis<0){uiDragging=pickUI(x,y);if(uiDragging>=0){if(!playing){uiSelected=uiDragging;selected=-1;envSelected=false;inspectorOffset=0;}else moveUI(x,y,0,0);}else if(playing)lookDrag=true;}
+
+  else if(act==AMOTION_EVENT_ACTION_POINTER_DOWN){drag=true;pinch=0;pinching=false;dragGroup=dragAxis=gizmoAxis=-1;}
+  else if(act==AMOTION_EVENT_ACTION_MOVE){if(n>=2&&inViewport&&playing){float x2=AMotionEvent_getX(e,1)/ratio,y2=AMotionEvent_getY(e,1)/ratio;if(uiDragging>=0)moveUI(x,y,x-lastX,y-lastY);if(pinching)fpsLook(x2-panX,y2-panY);panX=x2;panY=y2;pinching=true;drag=true;}else if(n>=2&&inViewport){float x2=AMotionEvent_getX(e,1)/ratio,y2=AMotionEvent_getY(e,1)/ratio;float d=hypotf(x-x2,y-y2),cx=(x+x2)/2,cy=(y+y2)/2;if(pinch>1&&d>1){panViewport(cx-panX,cy-panY);dist=clamp(dist*pinch/d,1.2,100);}panX=cx;panY=cy;pinch=d;pinching=true;drag=true;}else{
     float dx=(x-lastX)/U,dy=(y-lastY)/U;if(!drag&&fabsf(x-touchX)+fabsf(y-touchY)>D(4)){drag=true;gestureVertical=fabsf(y-touchY)>fabsf(x-touchX);}
     if(drag){
      if(dragPanel==1){hierarchyWidth=clamp(logical(left).w+dx,100,std::max(100.f,dw()-logical(right).w-174));layout();}
@@ -309,10 +342,13 @@
      else if(dragPanel==8)homeOffset=clamp(homeOffset-dy,0,homeMax);
      else if(dragPanel==9)geometryOffset=clamp(geometryOffset-dy,0,geometryMax);
      else if(dragPanel==10)assetsOffset=clamp(assetsOffset-dy,0,assetsMax);
-     else if(gizmoAxis>=0&&inViewport&&sel()&&!playing){if(!editStarted){checkpoint();editStarted=true;}V3 axes[]={{1,0,0},{0,1,0},{0,0,1}};float x0,y0,x1,y1;if(screen(sel()->p,x0,y0)&&screen(sel()->p+axes[gizmoAxis]*1.25f,x1,y1)){float a=x1-x0,b=y1-y0,len=std::max(8.f,sqrtf(a*a+b*b)),d=((x-lastX)*a+(y-lastY)*b)/len;change(mode,gizmoAxis,d*(mode==1?.65f:mode==2?.012f:1.25f/len));}}
-     else if(inViewport){yaw+=dx*.68f;pitch=clamp(pitch+dy*.54f,8,80);}
+     else if(dragPanel==11)settingsOffset=clamp(settingsOffset-dy,0,settingsMax);
+     else if(gizmoAxis>=0&&inViewport&&sel()&&!playing)dragGizmo(x-lastX,y-lastY);
+     else if(inViewport&&uiDragging>=0)moveUI(x,y,x-lastX,y-lastY);
+     else if(inViewport&&playing&&lookDrag)fpsLook(x-lastX,y-lastY);
+     else if(inViewport&&!pinching){yaw+=dx*.68f;pitch=clamp(pitch+dy*.54f,-65,85);}
     }}
    lastX=x;lastY=y;}
-  else if(act==AMOTION_EVENT_ACTION_UP){if(dragPanel>=1&&dragPanel<=3&&drag)savePanelPrefs();if(!drag&&fabsf(x-touchX)+fabsf(y-touchY)<D(8)){auto h=findHit(x,y);if(monotonic()-pressTime>.48&&h.cmd==Open){contextIndex=h.arg;modal=ProjectContext;}else if(monotonic()-pressTime>.48&&h.cmd==Node){selected=h.arg;contextIndex=h.arg;modal=ObjectContext;}else tap(x,y);}drag=false;pinch=0;dragGroup=dragAxis=gizmoAxis=-1;dragPanel=0;}
-  else if(act==AMOTION_EVENT_ACTION_CANCEL){if(dragPanel>=1&&dragPanel<=3)savePanelPrefs();pinch=0;drag=false;dragGroup=dragAxis=gizmoAxis=-1;dragPanel=0;}return true;
+  else if(act==AMOTION_EVENT_ACTION_UP){if(dragPanel>=1&&dragPanel<=3&&drag)savePanelPrefs();if(!drag&&fabsf(x-touchX)+fabsf(y-touchY)<D(8)){auto h=findHit(x,y);if(monotonic()-pressTime>.48&&h.cmd==Open){contextIndex=h.arg;modal=ProjectContext;}else if(monotonic()-pressTime>.48&&h.cmd==Node){selected=h.arg;contextIndex=h.arg;modal=ObjectContext;}else tap(x,y);}drag=false;pinch=0;uiDragging=-1;joystickX=joystickY=0;uiPressed.clear();dragGroup=dragAxis=gizmoAxis=-1;dragPanel=0;}
+  else if(act==AMOTION_EVENT_ACTION_CANCEL){if(dragPanel>=1&&dragPanel<=3)savePanelPrefs();pinch=0;drag=false;uiDragging=-1;joystickX=joystickY=0;uiPressed.clear();dragGroup=dragAxis=gizmoAxis=-1;dragPanel=0;}return true;
  }
