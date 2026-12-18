@@ -1,22 +1,22 @@
 // Native GLES2 scene renderer. UI is composited separately at device resolution.
 struct RenderConfig {
  int fps=60, resolution=100, texture=1024, shadow=1024, shadowDistance=28, reflect=100, aniso=2;
- bool fpsDisplay=false,vsync=true,nearest=false,fb16=false,fakeShadow=true,reflection=true,mips=true,tex16=false,sky=true,clouds=true;
+ bool fpsDisplay=false,vsync=true,nearest=false,fb16=false,fakeShadow=true,reflection=true,mips=true,tex16=false,sky=true,clouds=true,planarWater=true;
  J json() const {J j=J::object();
 #define SET(k) j[#k]=k
- SET(fps);SET(resolution);SET(texture);SET(shadow);SET(shadowDistance);SET(reflect);SET(aniso);SET(fpsDisplay);SET(vsync);SET(nearest);SET(fb16);SET(fakeShadow);SET(reflection);SET(mips);SET(tex16);SET(sky);SET(clouds);
+ SET(fps);SET(resolution);SET(texture);SET(shadow);SET(shadowDistance);SET(reflect);SET(aniso);SET(fpsDisplay);SET(vsync);SET(nearest);SET(fb16);SET(fakeShadow);SET(reflection);SET(mips);SET(tex16);SET(sky);SET(clouds);SET(planarWater);
 #undef SET
  return j;}
  void load(const J&j){
 #define I(k,lo,hi) k=int(clamp(j.get(#k).number(k),lo,hi))
 #define B(k) k=j.get(#k).boolean(k)
  I(fps,0,200);I(resolution,25,150);I(texture,256,2048);I(shadow,0,2048);I(shadowDistance,14,80);I(reflect,50,200);I(aniso,0,8);
- B(fpsDisplay);B(vsync);B(nearest);B(fb16);B(fakeShadow);B(reflection);B(mips);B(tex16);B(sky);B(clouds);
+ B(fpsDisplay);B(vsync);B(nearest);B(fb16);B(fakeShadow);B(reflection);B(mips);B(tex16);B(sky);B(clouds);B(planarWater);
 #undef I
 #undef B
  }
  void preset(int i){int f=fps;bool show=fpsDisplay,sync=vsync;*this=RenderConfig();fps=f;fpsDisplay=show;vsync=sync;
-  if(i==0){resolution=75;texture=512;shadow=0;reflection=false;aniso=0;clouds=false;fb16=true;}
+  if(i==0){resolution=75;texture=512;shadow=0;reflection=false;planarWater=false;aniso=0;clouds=false;fb16=true;}
   if(i==2){resolution=100;texture=2048;shadow=2048;shadowDistance=50;aniso=4;}
  }
 };
@@ -47,10 +47,12 @@ struct RenderTarget {
  glGenTextures(1,&tex);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,tex);GLenum fmt=low?GL_RGB:GL_RGBA;glTexImage2D(GL_TEXTURE_2D,0,fmt,w,h,0,fmt,low?GL_UNSIGNED_SHORT_5_6_5:GL_UNSIGNED_BYTE,nullptr);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
  glGenFramebuffers(1,&fb);glBindFramebuffer(GL_FRAMEBUFFER,fb);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,tex,0);glGenRenderbuffers(1,&depth);glBindRenderbuffer(GL_RENDERBUFFER,depth);glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT16,w,h);glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,depth);bool ok=glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;glBindFramebuffer(GL_FRAMEBUFFER,0);if(!ok)reset();return ok;}
 };
-struct LitVert {V3 p,n;C c;float u,v;};
-struct Batch {int start,count;GLuint tex;int material;bool cast,transparent;float roughness,metal;};
+struct LitVert {V3 p,n;C c;float u,v;V3 tangent;float tangentSign;};
+struct SceneLight {V3 p;C color;float range=0,power=1;};
+struct MaterialMaps {std::array<GLuint,5> id{};};
+struct Batch {int start,count;GLuint tex;int material;bool cast,transparent;float roughness,metal;MaterialMaps maps{};bool receive=true;float reflect=.12f,tx=1,ty=1,glass=.2f,waveHeight=.16f,waveSpeed=1,waveLength=1,waveDir=0,waveFoam=1,groundDetail=0;V3 center{};};
 struct SceneRender {
- GLuint skyProgram=0,litProgram=0,shadowProgram=0,postProgram=0,buffer=0,quadBuffer=0;RenderTarget target,shadow;std::vector<LitVert> vertices;std::vector<Batch> batches;M lightVP=M::identity();bool hasShadow=false,ok=false,attempted=false;int activeW=0,activeH=0;
+ GLuint skyProgram=0,litProgram=0,shadowProgram=0,postProgram=0,buffer=0,quadBuffer=0;RenderTarget target,shadow,waterReflection;M reflectionVP=M::identity();float reflectionY=0;bool hasPlanar=false;std::vector<LitVert> vertices;std::vector<Batch> batches;M lightVP=M::identity();bool hasShadow=false,ok=false,attempted=false;int activeW=0,activeH=0;
  static GLuint make(const char*v,const char*f){GLuint a=Gfx::shader(GL_VERTEX_SHADER,v),b=Gfx::shader(GL_FRAGMENT_SHADER,f);if(!a||!b){if(a)glDeleteShader(a);if(b)glDeleteShader(b);return 0;}GLuint p=glCreateProgram();glAttachShader(p,a);glAttachShader(p,b);glLinkProgram(p);glDeleteShader(a);glDeleteShader(b);GLint linked=0;glGetProgramiv(p,GL_LINK_STATUS,&linked);if(!linked){glDeleteProgram(p);return 0;}return p;}
  bool init(){if(ok)return true;if(attempted)return false;attempted=true;
  const char* quad=R"(attribute vec2 pos;varying vec2 uv;void main(){uv=pos;gl_Position=vec4(pos,0.,1.);})";
@@ -70,32 +72,61 @@ varying vec2 uv;uniform vec3 forward,right,up,zen,horizon,ground,sun,sunColor;un
  if(usePanorama>.5){vec2 eq=vec2(atan(d.z,d.x)/6.283185+.5,.5-asin(clamp(d.y,-1.,1.))/3.141593);col=texture2D(panorama,eq).rgb;}float dither=(hash(gl_FragCoord.xy)-.5)/255.;gl_FragColor=vec4(clamp(mix(horizon,col,enabled)*exposure+dither,0.,1.),1.);}
  )");
  shadowProgram=make(R"(attribute vec3 p;uniform mat4 m;void main(){gl_Position=m*vec4(p,1.);})",
- R"(precision mediump float;void main(){float z=min(gl_FragCoord.z,.9999)*255.;gl_FragColor=vec4(floor(z)/255.,fract(z),0.,1.);})");
- litProgram=make(R"(attribute vec3 p,n;attribute vec4 color;attribute vec2 coord;uniform mat4 m,sm;varying vec3 wp,norm;varying vec4 c,shadowPos;varying vec2 uv;void main(){wp=p;norm=n;c=color;uv=coord;shadowPos=sm*vec4(p,1.);gl_Position=m*vec4(p,1.);})",
- R"(precision mediump float;varying vec3 wp,norm;varying vec4 c,shadowPos;varying vec2 uv;uniform sampler2D image,shadowMap;uniform vec3 eye,sun,sunColor,skyColor,fogColor,pointPos,pointColor;uniform float useTex,mat,shadowOn,shadowStep,reflectivity,day,sunPower,pointPower,pointRange,fog,fogNear,fogFar,rough,metal,time;
- float lookup(vec2 uv,float z){vec2 p=texture2D(shadowMap,uv).rg;return step(z,p.x+p.y/255.);}
- void main(){vec4 base=c;if(useTex>.5)base*=texture2D(image,uv);if(base.a<.01)discard;vec3 N=normalize(norm);if(!gl_FrontFacing)N=-N;vec3 V=normalize(eye-wp);float nd=max(0.,dot(N,sun));vec3 p=shadowPos.xyz/shadowPos.w*.5+.5;float sh=1.;
- if(shadowOn>.5&&p.x>0.001&&p.x<.999&&p.y>.001&&p.y<.999&&p.z>0.&&p.z<1.){float z=p.z-max(.0012,.003*(1.-nd));vec2 e=vec2(shadowStep,0.);sh=.25*(lookup(p.xy+e,z)+lookup(p.xy-e,z)+lookup(p.xy+e.yx,z)+lookup(p.xy-e.yx,z));sh=mix(.34,1.,sh);}
- vec3 L=pointPos-wp;float pd=length(L);float pl=pointPower*max(0.,1.-pd/max(.1,pointRange));pl*=pl*max(0.,dot(N,normalize(L)));
- vec3 ambient=mix(vec3(.19,.23,.34),vec3(.45,.46,.49),day)*(.8+max(0.,N.y)*.23);
- vec3 direct=sunColor*nd*sh*sunPower*.74*day;vec3 lit=base.rgb*(ambient+direct+pointColor*pl);
- vec3 H=normalize(sun+V);float spec=pow(max(0.,dot(N,H)),mix(100.,6.,rough))*sh*day;
- vec3 ref=mix(vec3(.32,.34,.38),mix(vec3(.68,.78,.89),skyColor,.4),smoothstep(-.35,.6,reflect(-V,N).y))*(.28+.72*day);ref=mix(vec3(.24)*day,ref,clamp(reflectivity,0.,1.));
- lit+=mix(vec3(.12),base.rgb,metal)*spec*reflectivity*(.18+metal*.5);
- if(mat>.5&&mat<1.5)lit=base.rgb;
- if(mat>1.5&&mat<2.5){float wave=sin(wp.x*3.+time*1.2)*cos(wp.z*3.5-time);vec3 wn=normalize(N+vec3(wave*.18,0.,sin(wp.z*5.+time)*.12));float fres=pow(1.-max(0.,dot(wn,V)),3.);lit=mix(vec3(.025,.24,.32),ref,.34+fres*.6)+spec*.5;lit+=wave*.025;}
- if(mat>2.5&&mat<3.5)lit=mix(base.rgb*.38,ref*base.rgb,.70)+spec*.95;
- if(mat>3.5&&mat<4.5)lit=base.rgb*(.30+floor(nd*4.)*.18*sh);
- if(mat>4.5&&mat<5.5){float fres=pow(1.-max(0.,dot(N,V)),3.);lit=mix(base.rgb,ref,.45+fres*.4);base.a=.26+fres*.50;}
- if(mat>5.5&&mat<6.5)lit=ref*.95+spec*.4;
- if(mat>6.5)lit=base.rgb;
- float f=smoothstep(fogNear,fogFar,length(eye-wp))*fog;lit=mix(lit,fogColor,f);
- gl_FragColor=vec4(clamp(lit,0.,1.),base.a);}
+ R"(#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+void main(){float z=min(gl_FragCoord.z,.9999)*255.;gl_FragColor=vec4(floor(z)/255.,fract(z),0.,1.);})");
+ litProgram=make(R"(attribute vec3 p,n;attribute vec4 color,tangent;attribute vec2 coord;uniform mat4 m,sm;varying vec3 wp,norm;varying vec4 c,shadowPos,tan;varying vec2 uv;void main(){wp=p;norm=n;c=color;uv=coord;tan=tangent;shadowPos=sm*vec4(p,1.);gl_Position=m*vec4(p,1.);})",
+ R"(#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec3 wp,norm;varying vec4 c,shadowPos,tan;varying vec2 uv;
+uniform sampler2D image,shadowMap,envMap,mapNormal,mapRough,mapMetal,mapAO,planarMap;uniform mat4 reflectedVP;
+uniform vec3 eye,sun,sunColor,skyColor,horizonColor,groundColor,fogColor;
+uniform vec4 lights[7],lightColors[7],mapFlags,materialInfo,waveInfo;
+uniform float lightCount,useTex,mat,shadowOn,shadowStep,shadowReceive,reflectivity,day,sunPower,fog,fogNear,fogFar,rough,metal,time,panoramaOn,cloudAmount,skyExposure,waveFoam,groundDetail,planarOn,reflectionY,reflectionPass;
+float sat(float x){return clamp(x,0.,1.);}
+float hash(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+19.19);return fract(p.x*p.y);}
+float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);}
+vec3 skyRef(vec3 r,float roughness){vec3 e;if(panoramaOn>.5){vec2 q=vec2(atan(r.z,r.x)*.159154943+.5,.5-asin(clamp(r.y,-1.,1.))*.318309886);e=texture2D(envMap,q,roughness*3.).rgb;}else{e=mix(horizonColor,skyColor,pow(max(0.,r.y),.52));e=mix(e,groundColor,1.-smoothstep(-.45,0.,r.y));if(r.y>.025&&cloudAmount>.05&&roughness<.65){vec2 p=r.xz/(r.y+.20)*5.5+vec2(time*.012,2.6);float f=noise(p)*.53+noise(p*2.03)*.27+noise(p*4.11)*.13+noise(p*8.05)*.07;float cloud=smoothstep(.65-cloudAmount*.38,.79-cloudAmount*.36,f)*smoothstep(.025,.12,r.y);e=mix(e,vec3(.92,.94,.97),cloud*(1.-roughness*.8));}e*=mix(vec3(.12,.18,.35),vec3(1.),day);float mu=max(0.,dot(r,sun));e+=sunColor*(pow(mu,mix(220.,8.,roughness))*.8+pow(mu,8.)*.10)*day;}
+return max(e*skyExposure,vec3(0.));}
+float shadowTap(vec2 q,float z){vec2 p=texture2D(shadowMap,q).rg;return step(z,p.x+p.y/255.);}
+float sceneShadow(vec3 p,float nd){if(shadowOn<.5||shadowReceive<.5||p.x<.001||p.x>.999||p.y<.001||p.y>.999||p.z<=0.||p.z>=1.)return 1.;float z=p.z-max(.00065,.0022*(1.-nd));float rad=shadowStep*1.6;vec2 e=vec2(rad,0.);float v=shadowTap(p.xy,z)*2.;v+=shadowTap(p.xy+e,z)+shadowTap(p.xy-e,z)+shadowTap(p.xy+e.yx,z)+shadowTap(p.xy-e.yx,z);v+=shadowTap(p.xy+vec2(rad,rad),z)+shadowTap(p.xy+vec2(-rad,rad),z)+shadowTap(p.xy+vec2(rad,-rad),z)+shadowTap(p.xy-vec2(rad,rad),z);float edge=max(abs(p.x-.5),abs(p.y-.5))*2.;return mix(v*.1,1.,smoothstep(.83,1.,edge));}
+vec3 fresnel(vec3 f0,float hv){float x=1.-sat(hv),x2=x*x;return f0+(1.-f0)*x2*x2*x;}
+vec3 brdf(vec3 N,vec3 V,vec3 L,vec3 radiance,vec3 albedo,float r,float m,vec3 f0){float nv=max(.03,dot(N,V)),nl=max(0.,dot(N,L));if(nl<=0.)return vec3(0.);vec3 H=normalize(L+V+vec3(.000001));float nh=max(0.,dot(N,H)),vh=max(0.,dot(V,H));float a=r*r,a2=a*a,d=nh*nh*(a2-1.)+1.;float D=a2/max(.0001,3.14159*d*d);float k=(r+1.)*(r+1.)*.125;float vis=(nv/(nv*(1.-k)+k))*(nl/(nl*(1.-k)+k));vec3 F=fresnel(f0,vh);vec3 diff=(1.-F)*(1.-m)*albedo*.31831;return (diff+min(vec3(4.),D*vis*F/max(.01,4.*nv*nl)))*radiance*nl;}
+vec3 tone(vec3 v){v=max(v,vec3(0.));return sqrt(clamp((v*(2.51*v+.03))/(v*(2.43*v+.59)+.14),0.,1.));}
+void main(){if(reflectionPass>.5&&wp.y<reflectionY+.014)discard;vec2 q=uv*materialInfo.xy;vec4 base=c;if(useTex>.5)base*=texture2D(image,q);if(base.a<.01)discard;
+if((mat>.5&&mat<1.5)||mat>6.5){gl_FragColor=base;return;}
+vec3 N=normalize(norm);if(gl_FrontFacing==(reflectionPass>.5))N=-N;vec3 V=normalize(eye-wp);float r=clamp(rough,.075,1.),m=sat(metal),ao=1.;
+if(mapFlags.x>.5){vec3 T=normalize(tan.xyz-N*dot(N,tan.xyz));vec3 B=normalize(cross(N,T))*tan.w;vec3 nm=texture2D(mapNormal,q).xyz*2.-1.;N=normalize(T*nm.x+B*nm.y+N*nm.z);}
+if(mapFlags.y>.5)r=clamp(texture2D(mapRough,q).r,.075,1.);
+if(mapFlags.z>.5)m=sat(texture2D(mapMetal,q).r);
+if(mapFlags.w>.5)ao=texture2D(mapAO,q).r;
+if(mat>2.5&&mat<3.5){m=max(.88,m);r=min(r,.25);}if(mat>5.5&&mat<6.5){m=1.;r=.08;}
+vec3 RGB=base.rgb;if(groundDetail>.5){float n=noise(wp.xz*2.7)*.63+noise(wp.xz*8.)*.27+noise(wp.xz*15.)*.10;RGB*=mix(.82+ .30*n,1.,smoothstep(9.,32.,length(eye-wp)));}
+vec3 albedo=RGB*RGB, F0=mix(vec3(.04),albedo,m);
+if(mat>1.5&&mat<2.5){float angle=waveInfo.w;vec2 d=vec2(cos(angle),sin(angle)),d2=vec2(-d.y,d.x);float w=max(.1,waveInfo.z),a=dot(wp.xz,d)*6.283/w+time*waveInfo.y*1.6,b=dot(wp.xz,d2)*10.2/w-time*waveInfo.y*1.05;float amp=min(.8,waveInfo.x)*.32;float gx=(cos(a)*d.x+.45*cos(b)*d2.x)*amp,gz=(cos(a)*d.y+.45*cos(b)*d2.y)*amp;N=normalize(N+vec3(-gx,0.,-gz));r=.12;vec3 R=reflect(-V,N);float F=.025+.975*pow(1.-sat(dot(N,V)),5.);vec3 e=skyRef(R,r);if(planarOn>.5&&abs(wp.y-reflectionY)<.08){vec4 rp=reflectedVP*vec4(wp,1.);vec2 rq=rp.xy/max(.001,rp.w)*.5+.5+vec2(N.x,N.z)*.045;vec2 safe=clamp(rq,vec2(.004),vec2(.996));float edge=smoothstep(0.,.05,min(min(rq.x,1.-rq.x),min(rq.y,1.-rq.y)));e=mix(e,texture2D(planarMap,safe).rgb,edge*.96);}float sparkle=pow(max(0.,dot(reflect(-sun,N),V)),180.)*sunPower*day;vec3 body=mix(vec3(.018,.14,.20),RGB*.45,.5);float sw=sceneShadow(shadowPos.xyz/shadowPos.w*.5+.5,max(0.,dot(N,sun)));float foam=smoothstep(.88,.999,sin(a)*.65+sin(b)*.35)*min(.30,waveFoam*.055)*sat(waveInfo.x*2.);vec3 wc=mix(body*(.65+.35*sw),e,clamp(.28+F*.65,0.,1.))*mix(.45,1.,day);wc+=sunColor*sparkle*.72*sw+foam;float f=smoothstep(fogNear,fogFar,length(eye-wp))*fog;gl_FragColor=vec4(mix(clamp(wc,0.,1.),fogColor,f),base.a);return;}
+float nd=max(0.,dot(N,sun));float sh=sceneShadow(shadowPos.xyz/shadowPos.w*.5+.5,nd);
+vec3 ambUp=mix(vec3(.43,.49,.58),horizonColor*horizonColor,.48),ambDown=mix(vec3(.17,.18,.20),groundColor*groundColor,.55);
+vec3 ambient=mix(ambDown,ambUp,N.y*.5+.5)*mix(.23,1.,day);
+vec3 outColor=albedo*(1.-m)*ambient*ao;
+outColor+=brdf(N,V,sun,sunColor*sunColor*sunPower*day*2.7,albedo,r,m,F0)*sh;
+for(int i=0;i<7;i++){if(float(i)<lightCount){vec3 L=lights[i].xyz-wp*step(.001,lights[i].w);float pd=length(L);float att=lights[i].w>0.?pow(max(0.,1.-pd/lights[i].w),2.):1.;outColor+=brdf(N,V,normalize(L+vec3(.00001)),lightColors[i].rgb*lightColors[i].a*att*2.6,albedo,r,m,F0);}}
+if(reflectivity>.001){vec3 R=reflect(-V,N);vec3 e=skyRef(R,r);e*=e;vec3 F=fresnel(F0,max(0.,dot(N,V)));float refl=clamp(materialInfo.z*reflectivity,0.,1.5);float factor=(.12+refl*.68)*(1.-r*.45);outColor+=e*F*factor*ao+e*albedo*m*(.30+refl*.40)*(1.-r*.62)*ao;}
+vec3 lit=tone(outColor);
+if(mat>3.5&&mat<4.5)lit=RGB*(.32+floor(nd*4.)*.18*sh);
+if(mat>4.5&&mat<5.5){float f=.04+.96*pow(1.-sat(dot(N,V)),5.);vec3 e=skyRef(reflect(-V,N),.12);lit=mix(RGB*.72,e,.22+f*.70);base.a=clamp(materialInfo.w+f*(1.-materialInfo.w),.04,1.);}
+if(mat>5.5&&mat<6.5)lit=skyRef(reflect(-V,N),.04);
+float fogMix=smoothstep(fogNear,fogFar,length(eye-wp))*fog;gl_FragColor=vec4(mix(lit,fogColor,fogMix),base.a);}
  )");
  postProgram=make(quad,R"(precision mediump float;varying vec2 uv;uniform sampler2D image;uniform float brightness,contrast,saturation,vignette,grain,scan,poster,time;void main(){vec2 t=uv*.5+.5;vec3 c=texture2D(image,t).rgb;float lum=dot(c,vec3(.299,.587,.114));c=mix(vec3(lum),c,saturation);c=(c-.5)*contrast+.5;c*=brightness;c*=1.-vignette*smoothstep(.15,1.4,dot(uv,uv));float noise=fract(sin(dot(mod(gl_FragCoord.xy,256.),vec2(12.98,78.23))+time)*4375.);c+=(noise-.5)*grain;c*=1.-scan*mod(gl_FragCoord.y,2.);if(poster>1.)c=floor(c*poster+.5)/poster;gl_FragColor=vec4(clamp(c,0.,1.),1.);})");
  glGenBuffers(1,&buffer);glGenBuffers(1,&quadBuffer);glBindBuffer(GL_ARRAY_BUFFER,quadBuffer);const float q[]={-1,-1,1,-1,1,1,-1,-1,1,1,-1,1};glBufferData(GL_ARRAY_BUFFER,sizeof(q),q,GL_STATIC_DRAW);
  ok=skyProgram&&litProgram&&shadowProgram&&postProgram&&buffer&&quadBuffer;return ok;}
- void reset(){target.reset();shadow.reset();for(auto p:{skyProgram,litProgram,shadowProgram,postProgram})if(p)glDeleteProgram(p);if(buffer)glDeleteBuffers(1,&buffer);if(quadBuffer)glDeleteBuffers(1,&quadBuffer);skyProgram=litProgram=shadowProgram=postProgram=buffer=quadBuffer=0;ok=false;attempted=false;vertices.clear();batches.clear();}
+ void reset(){target.reset();shadow.reset();waterReflection.reset();hasPlanar=false;for(auto p:{skyProgram,litProgram,shadowProgram,postProgram})if(p)glDeleteProgram(p);if(buffer)glDeleteBuffers(1,&buffer);if(quadBuffer)glDeleteBuffers(1,&quadBuffer);skyProgram=litProgram=shadowProgram=postProgram=buffer=quadBuffer=0;ok=false;attempted=false;vertices.clear();batches.clear();}
  static void u(GLuint p,const char*n,float x){glUniform1f(glGetUniformLocation(p,n),x);}
  static void u(GLuint p,const char*n,V3 x){glUniform3f(glGetUniformLocation(p,n),x.x,x.y,x.z);}
  static void u(GLuint p,const char*n,C x){glUniform3f(glGetUniformLocation(p,n),x.r,x.g,x.b);}
@@ -104,20 +135,33 @@ varying vec2 uv;uniform vec3 forward,right,up,zen,horizon,ground,sun,sunColor;un
  void quad(GLuint p){glBindBuffer(GL_ARRAY_BUFFER,quadBuffer);GLint a=glGetAttribLocation(p,"pos");glEnableVertexAttribArray(a);glVertexAttribPointer(a,2,GL_FLOAT,GL_FALSE,0,nullptr);glDrawArrays(GL_TRIANGLES,0,6);}
  void clear(){vertices.clear();batches.clear();}
  int material(const Obj&o){auto s=o.raw.get("surface").str("default");if(s=="water")return 2;if(s=="metal")return 3;if(s=="toon")return 4;if(s=="glass")return 5;if(s=="mirror")return 6;return o.material=="basic"?1:0;}
- void append(const std::vector<Vertex>&v,const M&tr,GLuint tex,int mat,bool cast=true,float rough=.62f,float metal=0,bool smooth=false){if(v.empty()||vertices.size()+v.size()>1800000)return;int start=vertices.size();
-  for(size_t k=0;k+2<v.size();k+=3){V3 p[3];for(int j=0;j<3;j++){auto&a=v[k+j];p[j]=transform(tr,{a.x,a.y,a.z});}V3 n=unit(cross(p[1]-p[0],p[2]-p[0]));for(int j=0;j<3;j++){auto&a=v[k+j];V3 nn=n;if(smooth){V3 center=transform(tr,{0,0,0});nn=unit(p[j]-center);}vertices.push_back({p[j],nn,{a.r,a.g,a.b,a.a},a.u,a.v});}}
-  if(int(vertices.size())>start)batches.push_back({start,int(vertices.size())-start,tex,mat,cast,mat==5||mat==7,rough,metal});
+ static V3 fallbackTangent(V3 n){return unit(cross(fabsf(n.y)<.96f?V3{0,1,0}:V3{1,0,0},n));}
+ static V3 triangleTangent(V3 a,V3 b,V3 c,float u0,float v0,float u1,float v1,float u2,float v2,V3 normal,float&sign){V3 e1=b-a,e2=c-a;float du1=u1-u0,dv1=v1-v0,du2=u2-u0,dv2=v2-v0,det=du1*dv2-du2*dv1;sign=1;if(fabsf(det)<1e-7)return fallbackTangent(normal);V3 t=unit((e1*dv2-e2*dv1)*(1/det)),bt=(e2*du1-e1*du2)*(1/det);sign=dot(cross(normal,t),bt)<0?-1:1;return t;}
+ void applyMaterial(Batch&b,const Obj&o,const MaterialMaps&maps,V3 center){b.maps=maps;b.center=center;b.cast=b.cast&&o.raw.get("castShadow").boolean(true)&&b.material!=2&&b.material!=5;b.receive=o.raw.get("receiveShadow").boolean(true);b.reflect=envNum(o.raw,"reflect",.12f,0,1.5);b.tx=envNum(o.raw,"tileX",1,.01f,64);b.ty=envNum(o.raw,"tileY",1,.01f,64);b.glass=envNum(o.raw,"glassOpacity",.2,.05,.9);b.waveHeight=envNum(o.raw,"waveHeight",.16,-1,4);if(b.waveHeight<0)b.waveHeight=.16f;b.waveSpeed=envNum(o.raw,"waveSpeed",1,0,4);b.waveLength=envNum(o.raw,"waveLength",1,.1,20);b.waveDir=envNum(o.raw,"waveDir",0,-360,360)*PI/180;b.waveFoam=envNum(o.raw,"waveFoam",1,0,4);b.groundDetail=o.raw.get("nativeGroundDetail").boolean(false)?1:0;}
+ void append(const std::vector<Vertex>&v,const M&tr,GLuint tex,int mat,bool cast=true,float rough=.62f,float metal=0,bool smooth=false,const Obj* obj=nullptr,const MaterialMaps&maps={}){if(v.empty()||vertices.size()+v.size()>1800000)return;int start=vertices.size();V3 center=transform(tr,{0,0,0});
+  for(size_t k=0;k+2<v.size();k+=3){V3 p[3];for(int j=0;j<3;j++){auto&a=v[k+j];p[j]=transform(tr,{a.x,a.y,a.z});}V3 n=unit(cross(p[1]-p[0],p[2]-p[0]));float sign=1;V3 t=maps.id[1]?triangleTangent(p[0],p[1],p[2],v[k].u,v[k].v,v[k+1].u,v[k+1].v,v[k+2].u,v[k+2].v,n,sign):fallbackTangent(n);for(int j=0;j<3;j++){auto&a=v[k+j];V3 nn=n;if(smooth)nn=unit(p[j]-center);vertices.push_back({p[j],nn,{a.r,a.g,a.b,a.a},a.u,a.v,t,sign});}}
+  if(int(vertices.size())>start){Batch b{start,int(vertices.size())-start,tex,mat,cast,mat==5||mat==7,rough,metal};b.center=center;if(obj)applyMaterial(b,*obj,maps,center);batches.push_back(b);}
  }
- void model(GLModel&model,const M&tr,const Obj&o,float t,GLuint overrideTexture=0){auto mats=model.pose(o.animPlay?o.animClip:-1,t,o.animLoop);for(auto&p:model.parts){if(vertices.size()+p.idx.size()>1800000)continue;auto pos=model.positions(p,mats);for(auto&x:pos)x=transform(tr,x);std::vector<V3> normals(pos.size());for(size_t k=0;k+2<p.idx.size();k+=3){unsigned a=p.idx[k],b=p.idx[k+1],c=p.idx[k+2];V3 n=cross(pos[b]-pos[a],pos[c]-pos[a]);for(unsigned i:{a,b,c})normals[i]=normals[i]+n;}for(auto&n:normals)n=unit(n);int start=vertices.size();C c=p.tint;if(o.tintCustom){c.r*=o.tint.r;c.g*=o.tint.g;c.b*=o.tint.b;}for(auto i:p.idx){auto&x=p.verts[i];vertices.push_back({pos[i],normals[i],c,x.u,x.v});}int mat=material(o);batches.push_back({start,int(vertices.size())-start,overrideTexture?overrideTexture:model.texture(p.tex),mat,true,mat==5||c.a<.99f,envNum(o.raw,"roughness",p.roughness,0,1),envNum(o.raw,"metallic",p.metallic,0,1)});}}
+ void model(GLModel&model,const M&tr,const Obj&o,float t,GLuint overrideTexture=0,const MaterialMaps&maps={}){auto mats=model.pose(o.animPlay?o.animClip:-1,t,o.animLoop);for(auto&p:model.parts){if(vertices.size()+p.idx.size()>1800000)continue;auto pos=model.positions(p,mats);for(auto&x:pos)x=transform(tr,x);std::vector<V3> normals(pos.size());for(size_t k=0;k+2<p.idx.size();k+=3){unsigned a=p.idx[k],b=p.idx[k+1],c=p.idx[k+2];V3 n=cross(pos[b]-pos[a],pos[c]-pos[a]);for(unsigned i:{a,b,c})normals[i]=normals[i]+n;}for(auto&n:normals)n=unit(n);int start=vertices.size();C c=p.tint;if(o.tintCustom){c.r*=o.tint.r;c.g*=o.tint.g;c.b*=o.tint.b;}for(size_t k=0;k+2<p.idx.size();k+=3){auto a=p.idx[k],b=p.idx[k+1],d=p.idx[k+2];float sign=1;V3 tn=unit(cross(pos[b]-pos[a],pos[d]-pos[a]));V3 tangent=maps.id[1]?triangleTangent(pos[a],pos[b],pos[d],p.verts[a].u,p.verts[a].v,p.verts[b].u,p.verts[b].v,p.verts[d].u,p.verts[d].v,tn,sign):fallbackTangent(tn);for(auto i:{a,b,d}){auto&x=p.verts[i];vertices.push_back({pos[i],normals[i],c,x.u,x.v,tangent,sign});}}int mat=material(o);Batch b{start,int(vertices.size())-start,overrideTexture?overrideTexture:model.texture(p.tex),mat,true,mat==5||c.a<.99f,envNum(o.raw,"roughness",p.roughness,0,1),envNum(o.raw,"metallic",p.metallic,0,1)};applyMaterial(b,o,maps,transform(tr,{0,0,0}));batches.push_back(b);}}
  void attribute(GLuint p,const char*n,int size,int offset){GLint a=glGetAttribLocation(p,n);if(a<0)return;glEnableVertexAttribArray(a);glVertexAttribPointer(a,size,GL_FLOAT,GL_FALSE,sizeof(LitVert),(void*)(intptr_t)offset);}
- void shadowPass(const EnvironmentRender&e,const RenderConfig&cfg,V3 focus){hasShadow=false;if(cfg.shadow<=0){shadow.reset();return;}if(!e.sunEnabled||e.sun.y<.08f||vertices.empty())return;int n=cfg.shadow;if(!shadow.ensure(n,n,false))return;
+ void shadowPass(const EnvironmentRender&e,const RenderConfig&cfg,V3 focus,bool enabled=true){hasShadow=false;if(cfg.shadow<=0){shadow.reset();return;}if(!enabled||!e.sunEnabled||e.sun.y<.08f||vertices.empty())return;int n=cfg.shadow;if(!shadow.ensure(n,n,false))return;
  float range=cfg.shadowDistance*.5f;V3 s=e.sun;if(fabsf(s.y)>.98f)s=unit(s+V3{.02f,0,0});M ort=M::identity();ort.m[0]=ort.m[5]=1/range;ort.m[10]=-2/(range*5);ort.m[14]=-1;lightVP=ort*lookAt(focus+s*range*2.5f,focus);glBindFramebuffer(GL_FRAMEBUFFER,shadow.fb);glViewport(0,0,n,n);glDisable(GL_SCISSOR_TEST);glDisable(GL_BLEND);glEnable(GL_DEPTH_TEST);glClearColor(1,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);glUseProgram(shadowProgram);u(shadowProgram,"m",lightVP);glBindBuffer(GL_ARRAY_BUFFER,buffer);attribute(shadowProgram,"p",3,0);for(auto&b:batches)if(b.cast&&!b.transparent)glDrawArrays(GL_TRIANGLES,b.start,b.count);glBindFramebuffer(GL_FRAMEBUFFER,0);hasShadow=true;
  }
  void upload(){glBindBuffer(GL_ARRAY_BUFFER,buffer);glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(LitVert),vertices.data(),GL_STREAM_DRAW);}
  bool start(int x,int y,int w,int h,const RenderConfig&cfg){int a=std::min(2560,std::max(1,w*cfg.resolution/100)),b=std::min(1600,std::max(1,h*cfg.resolution/100));bool off=target.ensure(a,b,cfg.fb16);glBindFramebuffer(GL_FRAMEBUFFER,off?target.fb:0);activeW=off?a:w;activeH=off?b:h;glViewport(off?0:x,off?0:y,activeW,activeH);glEnable(GL_SCISSOR_TEST);glScissor(off?0:x,off?0:y,activeW,activeH);glClearColor(.3f,.4f,.5f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);glDisable(GL_SCISSOR_TEST);return off;}
  void drawSky(const M&m,const EnvironmentRender&e,float time,GLuint panorama=0){glDisable(GL_DEPTH_TEST);glUseProgram(skyProgram);M inv=inverseMatrix(m);auto ray=[&](float x,float y){V3 p[2];for(int i=0;i<2;i++){float z=i?.5f:-1.f,w=inv.m[3]*x+inv.m[7]*y+inv.m[11]*z+inv.m[15];p[i]={(inv.m[0]*x+inv.m[4]*y+inv.m[8]*z+inv.m[12])/w,(inv.m[1]*x+inv.m[5]*y+inv.m[9]*z+inv.m[13])/w,(inv.m[2]*x+inv.m[6]*y+inv.m[10]*z+inv.m[14])/w};}return p[1]-p[0];};V3 f=ray(0,0),r=ray(1,0)-f,up=ray(0,1)-f;float len=sqrtf(dot(f,f));if(len<1e-6)len=1;u(skyProgram,"forward",f*(1/len));u(skyProgram,"right",r*(1/len));u(skyProgram,"up",up*(1/len));u(skyProgram,"zen",e.zen);u(skyProgram,"horizon",e.horizon);u(skyProgram,"ground",e.ground);u(skyProgram,"sun",e.sun);u(skyProgram,"sunColor",e.sunColor);u(skyProgram,"cloud",e.clouds?e.cloud:0);u(skyProgram,"exposure",e.exposure);u(skyProgram,"day",e.daylight);u(skyProgram,"stars",e.stars);u(skyProgram,"enabled",e.sky?1.f:0.f);u(skyProgram,"sunOn",e.sunEnabled?1.f:0.f);u(skyProgram,"time",fmodf(time,4096));u(skyProgram,"sunSize",std::max(.01f,e.sunSize));u(skyProgram,"cloudSpeed",e.cloudSpeed);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,panorama);sampler(skyProgram,"panorama",0);u(skyProgram,"usePanorama",panorama?1.f:0.f);quad(skyProgram);}
- void draw(const M&m,const EnvironmentRender&e,const RenderConfig&cfg,V3 pp,C pc,float power,float range,float sunPower,float t){if(vertices.empty())return;glEnable(GL_DEPTH_TEST);glUseProgram(litProgram);u(litProgram,"m",m);u(litProgram,"sm",lightVP);u(litProgram,"eye",e.eye);u(litProgram,"sun",e.sun);u(litProgram,"sunColor",e.sunColor);u(litProgram,"skyColor",e.zen);u(litProgram,"pointPos",pp);u(litProgram,"pointColor",pc);u(litProgram,"pointPower",power);u(litProgram,"pointRange",range);u(litProgram,"sunPower",e.sunEnabled?sunPower:0.f);u(litProgram,"day",e.daylight);u(litProgram,"fogColor",e.fogColor);u(litProgram,"fog",e.fog);u(litProgram,"fogNear",e.fogNear);u(litProgram,"fogFar",e.fogFar);u(litProgram,"time",fmodf(t,4096));u(litProgram,"shadowOn",hasShadow?1.f:0.f);u(litProgram,"shadowStep",hasShadow?1.f/shadow.w:0.f);u(litProgram,"reflectivity",cfg.reflection?cfg.reflect/100.f:0.f);sampler(litProgram,"image",0);sampler(litProgram,"shadowMap",2);glActiveTexture(GL_TEXTURE0+2);glBindTexture(GL_TEXTURE_2D,shadow.tex);glActiveTexture(GL_TEXTURE0);glBindBuffer(GL_ARRAY_BUFFER,buffer);attribute(litProgram,"p",3,0);attribute(litProgram,"n",3,12);attribute(litProgram,"color",4,24);attribute(litProgram,"coord",2,40);
- for(int i=0;i<2;i++){if(i){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);}for(auto&b:batches){if(b.transparent!=bool(i))continue;glBindTexture(GL_TEXTURE_2D,b.tex);u(litProgram,"useTex",b.tex?1.f:0.f);u(litProgram,"mat",float(b.material));u(litProgram,"rough",b.roughness);u(litProgram,"metal",b.metal);glDrawArrays(GL_TRIANGLES,b.start,b.count);}}glDepthMask(GL_TRUE);glDisable(GL_BLEND);glDisable(GL_DEPTH_TEST);
+ void draw(const M&m,const EnvironmentRender&e,const RenderConfig&cfg,const std::vector<SceneLight>&lights,float sunPower,float t,GLuint panorama=0,bool reflectPass=false){if(vertices.empty())return;glEnable(GL_DEPTH_TEST);glUseProgram(litProgram);auto p=litProgram;
+ u(p,"m",m);u(p,"sm",lightVP);u(p,"eye",e.eye);u(p,"sun",e.sun);u(p,"sunColor",e.sunColor);u(p,"skyColor",e.zen);u(p,"horizonColor",e.horizon);u(p,"groundColor",e.ground);u(p,"sunPower",e.sunEnabled?sunPower:0.f);u(p,"day",e.daylight);u(p,"fogColor",e.fogColor);u(p,"fog",e.fog);u(p,"fogNear",e.fogNear);u(p,"fogFar",e.fogFar);u(p,"time",fmodf(t,4096));u(p,"shadowOn",hasShadow?1.f:0.f);u(p,"shadowStep",hasShadow?1.f/shadow.w:0.f);u(p,"reflectivity",cfg.reflection?cfg.reflect/100.f:0.f);u(p,"skyExposure",e.exposure);u(p,"cloudAmount",cfg.clouds?e.cloud:0);u(p,"panoramaOn",panorama?1.f:0.f);u(p,"reflectedVP",reflectionVP);u(p,"reflectionY",reflectionY);u(p,"planarOn",hasPlanar&&!reflectPass?1.f:0.f);u(p,"reflectionPass",reflectPass?1.f:0.f);
+ u(p,"lightCount",float(std::min(size_t(7),lights.size())));for(int i=0;i<7;i++){SceneLight l=i<int(lights.size())?lights[i]:SceneLight{};auto idx=std::to_string(i);glUniform4f(glGetUniformLocation(p,("lights["+idx+"]").c_str()),l.p.x,l.p.y,l.p.z,l.range);glUniform4f(glGetUniformLocation(p,("lightColors["+idx+"]").c_str()),l.color.r*l.color.r,l.color.g*l.color.g,l.color.b*l.color.b,l.power);}
+ sampler(p,"image",0);sampler(p,"shadowMap",1);sampler(p,"envMap",2);sampler(p,"planarMap",7);const char* names[]={"mapNormal","mapRough","mapMetal","mapAO"};for(int i=0;i<4;i++)sampler(p,names[i],3+i);
+ glActiveTexture(GL_TEXTURE0+1);glBindTexture(GL_TEXTURE_2D,shadow.tex);glActiveTexture(GL_TEXTURE0+2);glBindTexture(GL_TEXTURE_2D,panorama);glActiveTexture(GL_TEXTURE0+7);glBindTexture(GL_TEXTURE_2D,hasPlanar&&!reflectPass?waterReflection.tex:0);glActiveTexture(GL_TEXTURE0);
+ glBindBuffer(GL_ARRAY_BUFFER,buffer);attribute(p,"p",3,0);attribute(p,"n",3,12);attribute(p,"color",4,24);attribute(p,"coord",2,40);attribute(p,"tangent",4,48);
+ auto batch=[&](const Batch&b){glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,b.tex);u(p,"useTex",b.tex?1.f:0.f);u(p,"mat",float(b.material));u(p,"rough",b.roughness);u(p,"metal",b.metal);u(p,"shadowReceive",b.receive?1.f:0.f);u(p,"groundDetail",b.groundDetail);u(p,"waveFoam",b.waveFoam);glUniform4f(glGetUniformLocation(p,"materialInfo"),b.tx,b.ty,b.reflect,b.glass);glUniform4f(glGetUniformLocation(p,"waveInfo"),b.waveHeight,b.waveSpeed,b.waveLength,b.waveDir);for(int i=1;i<=4;i++){glActiveTexture(GL_TEXTURE0+i+2);glBindTexture(GL_TEXTURE_2D,b.maps.id[i]);}glUniform4f(glGetUniformLocation(p,"mapFlags"),b.maps.id[1]?1.f:0.f,b.maps.id[2]?1.f:0.f,b.maps.id[3]?1.f:0.f,b.maps.id[4]?1.f:0.f);glDrawArrays(GL_TRIANGLES,b.start,b.count);};
+ for(auto&b:batches)if(!b.transparent&&(!reflectPass||b.material!=2))batch(b);std::vector<const Batch*> transparent;for(auto&b:batches)if(b.transparent&&!reflectPass)transparent.push_back(&b);std::stable_sort(transparent.begin(),transparent.end(),[&](const Batch*a,const Batch*b){return dot(a->center-e.eye,a->center-e.eye)>dot(b->center-e.eye,b->center-e.eye);});
+ if(!transparent.empty()){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);for(auto*b:transparent)batch(*b);}glDepthMask(GL_TRUE);glDisable(GL_BLEND);glDisable(GL_DEPTH_TEST);glActiveTexture(GL_TEXTURE0);
  }
+ // One horizontal reflection plane per frame (bounded half-resolution target).
+ // World-space clipping is performed in the material shader; no scene mutation.
+ void renderPlanar(const M&m,const EnvironmentRender&e,const RenderConfig&cfg,const std::vector<SceneLight>&lights,float sunPower,float t,GLuint panorama,int screenW,int screenH,float planeY){hasPlanar=false;if(!cfg.planarWater||!cfg.reflection||cfg.resolution<=75||!std::isfinite(planeY)||e.eye.y<=planeY+.05f){waterReflection.reset();return;}int w=std::max(1,std::min(1024,screenW/2)),h=std::max(1,std::min(768,screenH/2));if(!waterReflection.ensure(w,h,false))return;reflectionY=planeY;M mirror=M::identity();mirror.m[5]=-1;mirror.m[13]=2*planeY;reflectionVP=m*mirror;EnvironmentRender reflected=e;reflected.eye.y=2*planeY-e.eye.y;glBindFramebuffer(GL_FRAMEBUFFER,waterReflection.fb);glViewport(0,0,w,h);glDisable(GL_SCISSOR_TEST);glDisable(GL_BLEND);glDepthMask(GL_TRUE);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);drawSky(reflectionVP,reflected,t,panorama);draw(reflectionVP,reflected,cfg,lights,sunPower,t,panorama,true);glBindFramebuffer(GL_FRAMEBUFFER,0);glActiveTexture(GL_TEXTURE0+7);glBindTexture(GL_TEXTURE_2D,waterReflection.tex);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);glActiveTexture(GL_TEXTURE0);hasPlanar=true;}
  void finish(bool off,int x,int y,int w,int h,const EnvironmentRender&e,const RenderConfig&cfg,float time){if(!off)return;glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(x,y,w,h);glDisable(GL_DEPTH_TEST);glUseProgram(postProgram);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,target.tex);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,cfg.nearest?GL_NEAREST:GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,cfg.nearest?GL_NEAREST:GL_LINEAR);sampler(postProgram,"image",0);u(postProgram,"brightness",e.brightness);u(postProgram,"contrast",e.contrast);u(postProgram,"saturation",e.saturation);u(postProgram,"vignette",e.vignette);u(postProgram,"grain",e.grain);u(postProgram,"scan",e.scan);u(postProgram,"poster",e.poster);u(postProgram,"time",fmodf(time,4096));quad(postProgram);}
 };
