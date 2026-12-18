@@ -2,7 +2,7 @@ name: Proton Native Preview 28
 on:
   push:
     branches: [native-preview28-build]
-    paths: ['native-preview28/ready']
+    paths: ['native-preview28/part-*.bin']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,7 +19,8 @@ jobs:
       - name: Restore source archive
         run: |
           cd native-preview28
-          cat part-* > source.zip
+          test -f part-00.bin && test -f part-01.bin && test -f part-02.bin
+          cat part-00.bin part-01.bin part-02.bin > source.zip
           sha256sum -c sha256.txt
           unzip -q source.zip
       - name: Install Android tools
