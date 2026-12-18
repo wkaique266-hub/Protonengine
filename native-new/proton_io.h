@@ -6,14 +6,40 @@
 #include <filesystem>
 #include <cstdint>
 #include <zlib.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <cstring>
+#include <cstdlib>
 namespace pio {
 using Bytes=std::vector<unsigned char>;
+struct ByteView {
+ const unsigned char* ptr=nullptr;size_t len=0;
+ const unsigned char* data()const{return ptr;} size_t size()const{return len;} bool empty()const{return len==0;}
+ const unsigned char* begin()const{return ptr;} const unsigned char* end()const{return ptr+len;}
+ unsigned char operator[](size_t i)const{return ptr[i];}
+};
+struct MappedFile {
+ ByteView view{};
+ explicit MappedFile(const std::string&p,size_t cap=64u*1024u*1024u){
+  int fd=open(p.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW);if(fd<0)return;
+  struct stat st{};if(fstat(fd,&st)==0&&S_ISREG(st.st_mode)&&st.st_size>0&&uint64_t(st.st_size)<=cap){
+   void*mem=mmap(nullptr,size_t(st.st_size),PROT_READ,MAP_PRIVATE,fd,0);
+   if(mem!=MAP_FAILED){view={static_cast<const unsigned char*>(mem),size_t(st.st_size)};madvise(mem,view.size(),MADV_RANDOM);}
+  }close(fd);
+ }
+ ~MappedFile(){if(!view.empty())munmap(const_cast<unsigned char*>(view.data()),view.size());}
+ MappedFile(const MappedFile&)=delete;MappedFile&operator=(const MappedFile&)=delete;
+};
+inline long memoryKiB(const char*path,const char*key){std::ifstream f(path);std::string line;while(std::getline(f,line)){if(line.compare(0,strlen(key),key)==0)return strtol(line.c_str()+strlen(key),nullptr,10);}return -1;}
+
 inline bool safePath(const std::string&s){if(s.empty()||s.size()>512||s[0]=='/'||s.find('\\')!=std::string::npos||s.find(':')!=std::string::npos||s.find('\0')!=std::string::npos)return false;size_t p=0;while(p<s.size()){size_t q=s.find('/',p);auto a=s.substr(p,q==std::string::npos?s.size()-p:q-p);if(a.empty()||a=="."||a=="..")return false;if(q==std::string::npos)break;p=q+1;}return true;}
 inline Bytes read(const std::string&p,size_t cap=64*1024*1024){std::ifstream f(p,std::ios::binary|std::ios::ate);if(!f)return {};auto n=f.tellg();if(n<=0||uint64_t(n)>cap)return {};Bytes b((size_t)n);f.seekg(0);if(!f.read((char*)b.data(),b.size()))return {};return b;}
 inline std::string asString(const Bytes&b){return std::string(b.begin(),b.end());}
 inline bool write(const std::string&p,const Bytes&b){std::error_code ec;std::filesystem::create_directories(std::filesystem::path(p).parent_path(),ec);std::ofstream f(p,std::ios::binary|std::ios::trunc);return (bool)f.write((const char*)b.data(),b.size());}
 inline bool atomic(const std::string&p,const std::string&s){Bytes b(s.begin(),s.end());if(!write(p+".tmp",b))return false;return rename((p+".tmp").c_str(),p.c_str())==0;}
-inline uint32_t u32(const Bytes&b,size_t o){if(o>b.size()||b.size()-o<4)throw std::runtime_error("ZIP/GLB truncado");return uint32_t(b[o])|uint32_t(b[o+1])<<8|uint32_t(b[o+2])<<16|uint32_t(b[o+3])<<24;}
+template<class B> inline uint32_t u32(const B&b,size_t o){if(o>b.size()||b.size()-o<4)throw std::runtime_error("ZIP/GLB truncado");return uint32_t(b[o])|uint32_t(b[o+1])<<8|uint32_t(b[o+2])<<16|uint32_t(b[o+3])<<24;}
 inline uint16_t u16(const Bytes&b,size_t o){if(o>b.size()||b.size()-o<2)throw std::runtime_error("ZIP truncado");return b[o]|uint16_t(b[o+1])<<8;}
 struct Entry{std::string name;uint32_t crc,packed,size,offset;uint16_t method,flags;};
 struct Zip{

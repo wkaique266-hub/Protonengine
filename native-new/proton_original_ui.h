@@ -267,7 +267,7 @@
    case Undo:restore(false);return;
    case Redo:restore(true);return;
    case Duplicate:case ContextDuplicate:duplicateObject();return;
-   case Diagnose:message(std::to_string(objects.size())+" objetos · "+std::to_string(catalog.size())+" modelos · C++ Native");return;
+   case Diagnose:log(perfSummary());log(cacheSummary());message(perfSummary());return;
    case Console:modal=ConsoleBox;return;
    case ResetCam:yaw=40;pitch=25;dist=9;focus={0,0,0};modal=None;return;
    case ToggleGizmo:showGizmo=!showGizmo;return;
