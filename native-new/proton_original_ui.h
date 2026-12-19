@@ -51,7 +51,7 @@
   beginUi();float w=dw(),h=dh(),side=w<650?125:176,pad=w<650?15:24;
   C shell=rgb(0x101722),panel=rgb(0x161f2c),edge=rgb(0x293647),sub=rgb(0x9cabc0),accent=rgb(0x67bdff);
   rect(0,0,w,h,shell);rect(0,0,side,h,rgb(0x0d131c));rect(side-1,0,1,h,edge);
-  ico(14,15,ix_model,27,accent);txt(48,17,"Proton",18,WHITE,3);txt(48,39,"Native 09",10,sub,2);
+  ico(14,15,ix_model,27,accent);txt(48,17,"Proton",18,WHITE,3);txt(48,39,"Native 10",10,sub,2);
   box(10,70,side-20,39,panel,edge,7);ico(20,81,ix_layers,17,accent);txt(42,83,"Projetos",12,WHITE,2);
   box(10,115,side-20,37,rgb(0x0d131c),edge,7);ico(20,125,ix_sliders,15,sub);txt(42,126,"Ajustes",12,sub,2);hit(10,115,side-20,37,Settings);
   long rss=pio::memoryKiB("/proc/self/status","VmRSS:");txt(14,h-49,"Memória do app",10,sub,2);txt(14,h-31,rss>=0?std::to_string(rss/1024)+" MB RAM":"RAM indisponível",12,accent,3);
