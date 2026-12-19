@@ -58,15 +58,17 @@ struct PhysicsGrid{
 };
 inline void stepPhysics(std::vector<Obj>&objects,float dt){
  std::vector<size_t> moving,colliders;moving.reserve(objects.size());colliders.reserve(objects.size());for(size_t i=0;i<objects.size();i++){auto&o=objects[i];if(!physical(o))continue;if(o.physics=="dynamic"&&!playerBody(o))moving.push_back(i);if(o.collision!="none")colliders.push_back(i);}if(moving.empty())return;
- std::vector<Box> bb(objects.size());for(auto i:colliders)bb[i]=bounds(objects[i]);for(auto i:moving)if(objects[i].collision=="none")bb[i]=bounds(objects[i]);
- PhysicsGrid grid(objects.size());grid.all=std::move(colliders);grid.enabled=grid.all.size()>=48;for(auto i:grid.all)if(grid.enabled)grid.insert(i,bb[i]);std::vector<size_t> candidates;candidates.reserve(64);
- for(size_t i:moving){auto&o=objects[i];o.vel.y=std::max(-80.f,o.vel.y-9.81f*dt);bool grounded=false;for(int a:{1,0,2}){float delta=axis(o.vel,a)*dt,allowed=delta;Box b=bb[i];size_t hit=objects.size();if(o.collision!="none"&&fabsf(delta)>1e-8)for(size_t k:grid.query(b,a,delta,candidates)){if(i==k)continue;auto&q=objects[k];if(!collides(o,q))continue;float v=boxSweep(b,bb[k],a,allowed);if(fabsf(v)<fabsf(allowed)-1e-8f){allowed=v;hit=k;}}
- axisRef(o.p,a)+=allowed;axisRef(bb[i].c,a)+=allowed;if(hit<objects.size()&&fabsf(allowed-delta)>1e-7f){float&v=axisRef(o.vel,a);auto&q=objects[hit];float rest=o.bodyMode=="characterbody"?0:clamp(std::min(o.restitution,q.restitution),0,1);if(a==1&&delta<0)grounded=true;
- if(a!=1&&q.physics=="dynamic"&&!playerBody(q)){float&w=axisRef(q.vel,a);float relative=v-w;if(relative*delta>0){float m=bodyMass(o),n=bodyMass(q),impulse=(1+rest)*relative/(1/m+1/n);v-=impulse/m;w+=impulse/n;}else v=0;}
- else v=fabsf(v)<.8f?0:-v*rest;}}
+ std::vector<Collider> cs(objects.size());for(auto i:colliders)cs[i]=colliderShape(objects[i]);for(auto i:moving)if(objects[i].collision=="none")cs[i]=colliderShape(objects[i]);
+ PhysicsGrid grid(objects.size());grid.all=std::move(colliders);grid.enabled=grid.all.size()>=48;for(auto i:grid.all)if(grid.enabled)grid.insert(i,cs[i].box);std::vector<size_t> candidates;candidates.reserve(64);
+ for(size_t i:moving){auto&o=objects[i];o.vel.y=std::max(-80.f,o.vel.y-9.81f*dt);bool grounded=false;for(int a:{1,0,2}){float delta=axis(o.vel,a)*dt,allowed=delta;Collider b=cs[i];size_t hit=objects.size();if(o.collision!="none"&&fabsf(delta)>1e-8)for(size_t k:grid.query(b.box,a,delta,candidates)){if(i==k)continue;auto&q=objects[k];if(!collides(o,q))continue;float v=colliderSweep(b,cs[k],a,allowed);if(fabsf(v)<fabsf(allowed)-1e-8f){allowed=v;hit=k;}}
+ axisRef(o.p,a)+=allowed;axisRef(cs[i].box.c,a)+=allowed;if(hit<objects.size()&&fabsf(allowed-delta)>1e-7f){auto&q=objects[hit];float rest=o.bodyMode=="characterbody"?0:clamp(std::min(o.restitution,q.restitution),0,1);V3 n=contactNormal(cs[i],cs[hit],a,delta);if(a==1&&delta<0&&n.y>.4f)grounded=true;
+ float vn=dot(o.vel,n);if(q.physics=="dynamic"&&!playerBody(q)){float rel=dot(o.vel-q.vel,n);if(rel<0){float m=bodyMass(o),massQ=bodyMass(q);float bounce=fabsf(rel)<.8f?0:rest;float impulse=-(1+bounce)*rel/(1/m+1/massQ);o.vel=o.vel+n*(impulse/m);q.vel=q.vel-n*(impulse/massQ);}else if(vn<0)o.vel=o.vel-n*vn;}
+ else if(vn<0){float bounce=fabsf(vn)<.8f?0:rest;o.vel=o.vel-n*((1+bounce)*vn);}
+ }}
+
  if(grounded){float speed=hypotf(o.vel.x,o.vel.z),drop=9.81f*bodyFriction(o)*dt;if(speed>0){float factor=std::max(0.f,1-drop/speed);o.vel.x*=factor;o.vel.z*=factor;}}
  else{float drag=std::max(0.f,1-.08f*dt);o.vel.x*=drag;o.vel.z*=drag;}
- if(o.collision!="none")grid.update(i,bb[i]);
+ if(o.collision!="none")grid.update(i,cs[i].box);
  if(o.p.y<-10000||!std::isfinite(o.p.y)){o.p.y=-10000;o.vel={};}
  }}
 inline M transposeRot(M m){for(int a=0;a<3;a++)for(int b=a+1;b<3;b++)std::swap(m.m[a*4+b],m.m[b*4+a]);return m;}
