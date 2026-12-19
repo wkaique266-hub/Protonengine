@@ -11,12 +11,13 @@
  enum Cmd{No=0,New,Import,Open,Back,AddGeometry,Save,Assets,Unported,Play,Pause,Stop,Settings,Export,Undo,Redo,Duplicate,Diagnose,Console,ResetCam,
  Root,Geo,UIBranch,Node,DeleteNode,Environment,NodeFold,SelectMode,EditName,CheckActive,Section,Vec,ResetVec,Dropdown,Choose,ColorPick,PhysicsMask,Restitution,Layer,Parent,ParentRot,
  AnimClip,AnimPlay,AnimLoop,AnimSpeed,KeyClip,KeyPlay,ColliderCustom,ColliderValue,ChangeScalar,AssetFolder,AssetSearch,AssetModel,AssetImport,AssetStore,AssetView,Refresh,NewFolder,
- Close,Create,Template,Key,EditCommit,ImportItem,ImportRefresh,ImportPerm,ImportPage,ParentItem,ParentPage,GeomFold,GeomItem,ClearConsole,ContextRename,ContextDelete,ContextDuplicate,ProjectRename,ProjectDelete,ProjectBackup,Confirm,ToggleGizmo,ToggleSky,GraphDropdown,GraphToggle,EnvToggle,EnvValue,EnvColor,GraphicsScene,GraphicsCache,WorldFxValue,WorldFxToggle,UiNode,UiDelete,UiEdit,UiToggle,KeyBase,KeyTime,KeyRecord,KeyApply,KeyRestore,KeyLoop,KeyDelete,KeySelect,SkyImage,HierarchySearch,HierarchyClear,HierarchyFilter,HierarchyFold,NodeVisibility,NodeContext,NodeLock,NodeFocus,NodeGroup,InspectorTab,GeometrySearch,GeometryClear,GeometryFilter,GeometryTab,CompactView,UiFold,UiParent,UiMoveOrder,UiDuplicate,UiAction,AudioChoose,AudioPreview,AudioToggle,AudioValue,LabelEdit,LabelValue,BehaviorPick,BehaviorValue,TextureChoose,ComponentMenu,AttachScript,RemoveScript,MaterialParam,MaterialFlag,ProjectOptions,WorkspaceTab,SettingsTab,GraphicsWarm,GraphicsDiskClear,GraphicsStress,PlayerActivate,GrabObject,ImportUp,ImportRoot,ImportFolderAll,AssetUp,ImportExtraFile,PhysicsParam,PhysicsLab,HierarchyOrganize,HierarchyScroll,NazNew,NazFile,NazSave,NazValidate,NazBind,NazKey,NazKeyboard,NazOpenAttached,NazLinkEditor,PlayerJump,PlayerSprint,PlayerCrouch,PlayerParam,PlayerHudToggle,PlayerHudStyle,NazTool};
+ Close,Create,Template,Key,EditCommit,ImportItem,ImportRefresh,ImportPerm,ImportPage,ParentItem,ParentPage,GeomFold,GeomItem,ClearConsole,ContextRename,ContextDelete,ContextDuplicate,ProjectRename,ProjectDelete,ProjectBackup,Confirm,ToggleGizmo,ToggleSky,GraphDropdown,GraphToggle,EnvToggle,EnvValue,EnvColor,GraphicsScene,GraphicsCache,WorldFxValue,WorldFxToggle,UiNode,UiDelete,UiEdit,UiToggle,KeyBase,KeyTime,KeyRecord,KeyApply,KeyRestore,KeyLoop,KeyDelete,KeySelect,SkyImage,HierarchySearch,HierarchyClear,HierarchyFilter,HierarchyFold,NodeVisibility,NodeContext,NodeLock,NodeFocus,NodeGroup,InspectorTab,GeometrySearch,GeometryClear,GeometryFilter,GeometryTab,CompactView,UiFold,UiParent,UiMoveOrder,UiDuplicate,UiAction,AudioChoose,AudioPreview,AudioToggle,AudioValue,LabelEdit,LabelValue,BehaviorPick,BehaviorValue,TextureChoose,ComponentMenu,AttachScript,RemoveScript,MaterialParam,MaterialFlag,ProjectOptions,WorkspaceTab,SettingsTab,GraphicsWarm,GraphicsDiskClear,GraphicsStress,PlayerActivate,GrabObject,ImportUp,ImportRoot,ImportFolderAll,AssetUp,ImportExtraFile,PhysicsParam,PhysicsLab,HierarchyOrganize,HierarchyScroll,NazNew,NazFile,NazSave,NazValidate,NazBind,NazKey,NazKeyboard,NazOpenAttached,NazLinkEditor,PlayerJump,PlayerSprint,PlayerCrouch,PlayerParam,PlayerHudToggle,PlayerHudStyle,NazTool,ArenaFire,ArenaAim,ArenaReload,ArenaRetry};
  enum Modal{None=0,NewProject,Geometry,SettingsBox,ExportBox,ConsoleBox,ChoiceBox,ColorBox,ModelStore,TextBox,ProjectContext,ObjectContext,DeleteConfirm,NotPorted,ComponentsBox};
  #include "proton_gizmo.h"
  #include "proton_graphics_ui.h"
  #include "proton_worldfx_ui.h"
  #include "proton_gameui.h"
+ #include "proton_arena.h"
  #include "proton_keyframes_ui.h"
  #include "proton_organization.h"
  #include "proton_extended.h"
@@ -174,7 +175,7 @@
   }drawToolbar();if(!compactView){drawHierarchy();drawInspector();}R v=logical(view);
   if(!playing)drawWorkspaceTabs(v);
   if(uiEditor&&!playing){drawUICanvas();if(assetsOpen&&!compactView)drawAssets();return;}
-  beginClip(view);drawWorldLabels();if(playing){drawGameUI();drawFpsControls(v);}
+  beginClip(view);drawWorldLabels();if(playing){drawGameUI();drawFpsControls(v);drawArenaHud(v);}
   if(!playing){const char* labels[]={"W","S","D"};int modes[]={0,2,1};for(int i=0;i<3;i++){float x=v.x+i*44;box(x+2,v.y+3,40,34,mode==modes[i]?rgb(0x4f5356):rgb(0x3c3c3c),rgb(0x262626),2);rect(x+3,v.y+4,38,1,rgb(0x606060));ctr(x,v.y,44,40,labels[i],12,WHITE,1);hit(x,v.y,44,40,SelectMode,modes[i]);}
    if(!sel()||!isLocked(*sel()))makeGizmo(true);
   }else{round(v.x+v.w-66,v.y+6,60,19,3,C{0,0,0,.55f});ctr(v.x+v.w-66,v.y+6,60,19,paused?"Pausado":"Game",11,WHITE);}
@@ -194,8 +195,8 @@
   if(keyboard){txt(x,d.y+51,"Nome do projeto",12,rgb(0xcccccc),2);box(x,d.y+72,w,34,rgb(0x0b0b0b),rgb(0x9a9a9a),8);txt(x+10,d.y+83,fit(projectDraft+"|",w-20,14,2),14,WHITE,2);menuButton(d.x+d.w-132,d.y+116,108,36,"Concluir",Key,true,13);drawKeyboard(dh()*.50f);return;}
   // Scroll-free compact variant for landscape, matches the original dialog hierarchy.
   float y=d.y+50;float gap=d.h<340?9:15;txt(x,y,fit("Uma nova cena, pronta para começar.",w,12,2),12,rgb(0x9a9a9a),2);y+=17;txt(x,y,fit("Os dados são salvos no seu celular, sem arquivos HTML.",w,11,2),11,rgb(0x9a9a9a),2);y+=gap+14;
-  txt(x,y,"Template",12,rgb(0xececec),2);y+=18;box(x,y,w,32,rgb(0x0b0b0b),rgb(0x333333),8);txt(x+10,y+10,templateChoice?"FPS · player e controles de toque":"Projeto vazio",12,WHITE,2);ico(x+w-23,y+9,ix_chevron_down,14,MUTED);hit(x,y,w,32,Template);y+=32+gap;txt(x,y,"Nome do projeto",12,rgb(0xececec),2);y+=17;box(x,y,w,35,rgb(0x0b0b0b),rgb(0x333333),8);txt(x+10,y+11,projectDraft.empty()?"Meu universo":fit(projectDraft,w-20,13,2),13,projectDraft.empty()?MUTED:WHITE,2);hit(x,y,w,35,EditName,1);y+=35+gap;
-  if(y+38<d.y+d.h-48){box(x,y,w,35,rgb(0x121212),rgb(0x333333),8);ico(x+11,y+8,ix_model,18,rgb(0xcfcfcf));txt(x+36,y+11,templateChoice?"Projeto 3D · FPS":"Projeto 3D · Cena vazia",12,rgb(0xcfcfcf),2);}
+  txt(x,y,"Template",12,rgb(0xececec),2);y+=18;box(x,y,w,32,rgb(0x0b0b0b),rgb(0x333333),8);txt(x+10,y+10,templateChoice==2?"Depósito 07 · Arena FPS":templateChoice==1?"FPS · player e controles de toque":"Projeto vazio",12,WHITE,2);ico(x+w-23,y+9,ix_chevron_down,14,MUTED);hit(x,y,w,32,Template);y+=32+gap;txt(x,y,"Nome do projeto",12,rgb(0xececec),2);y+=17;box(x,y,w,35,rgb(0x0b0b0b),rgb(0x333333),8);txt(x+10,y+11,projectDraft.empty()?"Meu universo":fit(projectDraft,w-20,13,2),13,projectDraft.empty()?MUTED:WHITE,2);hit(x,y,w,35,EditName,1);y+=35+gap;
+  if(y+38<d.y+d.h-48){box(x,y,w,35,rgb(0x121212),rgb(0x333333),8);ico(x+11,y+8,ix_model,18,rgb(0xcfcfcf));txt(x+36,y+11,templateChoice==2?"Mapa texturizado · Treino FPS":templateChoice?"Projeto 3D · FPS":"Projeto 3D · Cena vazia",12,rgb(0xcfcfcf),2);}
   menuButton(d.x+d.w-234,d.y+d.h-48,100,36,"Cancelar",Close,false);menuButton(d.x+d.w-125,d.y+d.h-48,108,36,"Criar projeto",Create,true);
  }
  struct GeomOpt{const char* name;int icon;int kind;};
@@ -245,8 +246,12 @@
   switch(cmd){
    case Close:closeOverlay();return;
    case New:projectDraft="";templateChoice=0;keyboard=false;modal=NewProject;return;
-   case Template:templateChoice=1-templateChoice;return;
-   case Create:modal=None;keyboard=false;create(projectDraft.empty()?"Meu universo":projectDraft,templateChoice);return;
+   case Template:templateChoice=(templateChoice+1)%3;return;
+   case Create:modal=None;keyboard=false;if(templateChoice==2)createArenaProject(projectDraft);else create(projectDraft.empty()?"Meu universo":projectDraft,templateChoice==1);return;
+   case ArenaAim:arenaAimToggle();return;
+   case ArenaReload:arenaReload();return;
+   case ArenaRetry:arenaRetry();return;
+   case ArenaFire:arenaFire();return;
    case Import:beginImport(false);return;
    case Open:load(arg);assetsOpen=false;refreshAssets();return;
    case Back:backHome();return;
@@ -417,13 +422,13 @@ case WorldFxValue:{auto f=worldFxField(arg);edit(250+arg,num(o->raw.get(f).numbe
  double monotonic(){timespec t{};clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec*1e-9;}
  // Android pointer IDs remain stable even when pointer indices are reordered.
  // Each finger owns its control until released, regardless of press order.
- enum class GameRole{Ignore,Joystick,Look,Slider,Button,Jump,Command};
+ enum class GameRole{Ignore,Joystick,Look,Slider,Button,Jump,Fire,Command};
  struct GameFinger{GameRole role=GameRole::Ignore;int ui=-1;Hit hit{};float x=0,y=0,startX=0,startY=0;bool moved=false;};
  std::map<int,GameFinger> gameFingers;int joystickFinger=-1,lookFinger=-1;bool fpsPreviousCompact=false;
- void resetGameTouch(){gameFingers.clear();joystickFinger=lookFinger=-1;joystickX=joystickY=0;uiPressed.clear();uiDragging=-1;lookDrag=false;}
+ void resetGameTouch(){arenaRun.held=false;gameFingers.clear();joystickFinger=lookFinger=-1;joystickX=joystickY=0;uiPressed.clear();uiDragging=-1;lookDrag=false;}
  void gameDown(int id,float x,float y){
   if(gameFingers.count(id))return;GameFinger f;f.x=f.startX=x;f.y=f.startY=y;auto h=findHit(x,y);
-  if(h.cmd==PlayerJump){f.role=GameRole::Jump;requestPlayerJump();}else if(h.cmd!=No){f.role=GameRole::Command;f.hit=h;}
+  if(h.cmd==ArenaFire&&arenaEnabled()){f.role=GameRole::Fire;arenaRun.held=true;arenaFire();}else if(h.cmd==PlayerJump){f.role=GameRole::Jump;requestPlayerJump();}else if(h.cmd!=No){f.role=GameRole::Command;f.hit=h;}
   else if(view.inside(x,y)){int i=pickUI(x,y);f.ui=i;auto type=i>=0?worldRoot.get("ui").a[i].get("type").str():"";
    if(type=="button"){if(worldRoot.get("ui").a[i].get("action").str()=="jump"){f.role=GameRole::Jump;requestPlayerJump();uiPressed.insert(i);}else{f.role=GameRole::Button;uiPressed.insert(i);}}
    else if(!paused&&type=="joystick"&&joystickFinger<0){f.role=GameRole::Joystick;joystickFinger=id;setJoystickAt(i,x,y);}
@@ -438,6 +443,7 @@ case WorldFxValue:{auto f=worldFxField(arg);edit(250+arg,num(o->raw.get(f).numbe
   else if(f.role==GameRole::Slider&&f.ui>=0&&uiVisible(f.ui)){auto r=uiScreen(f.ui);uiRuntime[f.ui]=clamp((x-r.x)/std::max(1.f,r.w),0,1);}
  }
  void gameUp(int id,float x,float y){auto it=gameFingers.find(id);if(it==gameFingers.end())return;GameFinger f=it->second;gameFingers.erase(it);if(id==joystickFinger){joystickFinger=-1;joystickX=joystickY=0;}if(id==lookFinger)lookFinger=-1;
+  if(f.role==GameRole::Fire){arenaRun.held=false;for(auto&g:gameFingers)if(g.second.role==GameRole::Fire)arenaRun.held=true;}
   if(f.role==GameRole::Jump&&f.ui>=0)uiPressed.erase(f.ui);
   if(f.role==GameRole::Button){uiPressed.erase(f.ui);if(!f.moved&&f.ui>=0&&uiVisible(f.ui)&&uiControlInside(f.ui,x,y))activateUIButton(f.ui);}
   else if(f.role==GameRole::Command&&!f.moved){auto h=findHit(x,y);if(h.cmd==f.hit.cmd&&h.arg==f.hit.arg&&h.aux==f.hit.aux){dispatch(h);if(!playing||paused||modal||importing||parentPicker)resetGameTouch();}}
