@@ -11,7 +11,7 @@
  enum Cmd{No=0,New,Import,Open,Back,AddGeometry,Save,Assets,Unported,Play,Pause,Stop,Settings,Export,Undo,Redo,Duplicate,Diagnose,Console,ResetCam,
  Root,Geo,UIBranch,Node,DeleteNode,Environment,NodeFold,SelectMode,EditName,CheckActive,Section,Vec,ResetVec,Dropdown,Choose,ColorPick,PhysicsMask,Restitution,Layer,Parent,ParentRot,
  AnimClip,AnimPlay,AnimLoop,AnimSpeed,KeyClip,KeyPlay,ColliderCustom,ColliderValue,ChangeScalar,AssetFolder,AssetSearch,AssetModel,AssetImport,AssetStore,AssetView,Refresh,NewFolder,
- Close,Create,Template,Key,EditCommit,ImportItem,ImportRefresh,ImportPerm,ImportPage,ParentItem,ParentPage,GeomFold,GeomItem,ClearConsole,ContextRename,ContextDelete,ContextDuplicate,ProjectRename,ProjectDelete,ProjectBackup,Confirm,ToggleGizmo,ToggleSky,GraphDropdown,GraphToggle,EnvToggle,EnvValue,EnvColor,GraphicsScene,GraphicsCache,WorldFxValue,WorldFxToggle,UiNode,UiDelete,UiEdit,UiToggle,KeyBase,KeyTime,KeyRecord,KeyApply,KeyRestore,KeyLoop,KeyDelete,KeySelect,SkyImage,HierarchySearch,HierarchyClear,HierarchyFilter,HierarchyFold,NodeVisibility,NodeContext,NodeLock,NodeFocus,NodeGroup,InspectorTab,GeometrySearch,GeometryClear,GeometryFilter,GeometryTab,CompactView,UiFold,UiParent,UiMoveOrder,UiDuplicate,UiAction,AudioChoose,AudioPreview,AudioToggle,AudioValue,LabelEdit,LabelValue,BehaviorPick,BehaviorValue,TextureChoose,ComponentMenu,AttachScript,RemoveScript,MaterialParam,MaterialFlag,ProjectOptions};
+ Close,Create,Template,Key,EditCommit,ImportItem,ImportRefresh,ImportPerm,ImportPage,ParentItem,ParentPage,GeomFold,GeomItem,ClearConsole,ContextRename,ContextDelete,ContextDuplicate,ProjectRename,ProjectDelete,ProjectBackup,Confirm,ToggleGizmo,ToggleSky,GraphDropdown,GraphToggle,EnvToggle,EnvValue,EnvColor,GraphicsScene,GraphicsCache,WorldFxValue,WorldFxToggle,UiNode,UiDelete,UiEdit,UiToggle,KeyBase,KeyTime,KeyRecord,KeyApply,KeyRestore,KeyLoop,KeyDelete,KeySelect,SkyImage,HierarchySearch,HierarchyClear,HierarchyFilter,HierarchyFold,NodeVisibility,NodeContext,NodeLock,NodeFocus,NodeGroup,InspectorTab,GeometrySearch,GeometryClear,GeometryFilter,GeometryTab,CompactView,UiFold,UiParent,UiMoveOrder,UiDuplicate,UiAction,AudioChoose,AudioPreview,AudioToggle,AudioValue,LabelEdit,LabelValue,BehaviorPick,BehaviorValue,TextureChoose,ComponentMenu,AttachScript,RemoveScript,MaterialParam,MaterialFlag,ProjectOptions,WorkspaceTab};
  enum Modal{None=0,NewProject,Geometry,SettingsBox,ExportBox,ConsoleBox,ChoiceBox,ColorBox,ModelStore,TextBox,ProjectContext,ObjectContext,DeleteConfirm,NotPorted,ComponentsBox};
  #include "proton_gizmo.h"
  #include "proton_graphics_ui.h"
@@ -27,7 +27,7 @@
  void readPanelPrefs(){try{auto b=pio::read(dir+"/panels-native.json",8192);if(!b.empty()){auto j=pj::parse(pio::asString(b));hierarchyWidth=clamp(j.get("hierarchyWidth").number(155),100,1000);inspectorWidth=clamp(j.get("inspectorWidth").number(205),100,1000);assetsHeight=clamp(j.get("assetsHeight").number(195),85,1000);}}catch(...){}}
  void savePanelPrefs(){J j=J::object();j["hierarchyWidth"]=double(hierarchyWidth);j["inspectorWidth"]=double(inspectorWidth);j["assetsHeight"]=double(assetsHeight);pio::atomic(dir+"/panels-native.json",pj::dump(j));}
  int visibleRows(){return std::max(1,int((left.h/U-100)/25));}
- void layout(){float w=dw(),h=dh();if(compactView&&!home){left=right=bottom=dividerLeft=dividerRight=dividerBottom={};view=dp(0,48,w,std::max(1.f,h-48));return;}float sides=std::max(200.f,w-174.f);float lw=clamp(hierarchyWidth,100.f,std::max(100.f,sides-100));float rw=clamp(inspectorWidth,100.f,std::max(100.f,sides-lw));if(w<390){lw=w*.24f;rw=w*.31f;}float ah=assetsOpen?clamp(assetsHeight,85.f,std::max(85.f,h-155.f)):0;float by=h-ah,ph=std::max(35.f,by-48-(assetsOpen?14.f:0.f));left=dp(0,48,lw,ph);dividerLeft=dp(lw,48,12,ph);right=dp(w-rw,48,rw,ph);dividerRight=dp(w-rw-12,48,12,ph);view=dp(lw+12,48,std::max(10.f,w-lw-rw-24),ph);bottom=dp(0,by,w,ah);dividerBottom=dp(0,by-14,w,14);}
+ void layout(){float w=dw(),h=dh();float bar=!home&&!playing?28.f:0.f;if(compactView&&!home){left=right=bottom=dividerLeft=dividerRight=dividerBottom={};view=dp(0,48+bar,w,std::max(1.f,h-48-bar));return;}float sides=std::max(200.f,w-174.f);float lw=clamp(hierarchyWidth,100.f,std::max(100.f,sides-100));float rw=clamp(inspectorWidth,100.f,std::max(100.f,sides-lw));if(w<390){lw=w*.24f;rw=w*.31f;}float ah=assetsOpen?clamp(assetsHeight,85.f,std::max(85.f,h-155.f)):0;float by=h-ah,ph=std::max(35.f,by-48-(assetsOpen?14.f:0.f));left=dp(0,48,lw,ph);dividerLeft=dp(lw,48,12,ph);right=dp(w-rw,48,rw,ph);dividerRight=dp(w-rw-12,48,12,ph);view=dp(lw+12,48+bar,std::max(10.f,w-lw-rw-24),std::max(1.f,ph-bar));bottom=dp(0,by,w,ah);dividerBottom=dp(0,by-14,w,14);}
  void rect(float x,float y,float w,float h,C c){g.rect(dp(x,y,w,h),c);}
  void round(float x,float y,float w,float h,float radius,C c){g.round(dp(x,y,w,h),D(radius),c);}
  void box(float x,float y,float w,float h,C c,C edge,float radius=3){if(w<=0||h<=0)return;if(radius>0){round(x,y,w,h,radius,edge);round(x+1,y+1,w-2,h-2,std::max(0.f,radius-1),c);}else{rect(x,y,w,h,c);g.border(dp(x,y,w,h),edge,std::max(1.f,D(1)));}}
@@ -79,9 +79,9 @@
  void drawToolbar(){
   float w=dw();rect(0,0,w,48,PANEL);rect(0,0,w,40,HEADER);rect(0,39,w,1,hair);
   float leftEnd=w*.5f-65,rightStart=w*.5f+65;float rightW=w-rightStart-8;
-  const int lc[]={Back,AddGeometry,Save,Assets,CompactView,NodeFocus};beginClip(dp(8,0,std::max(1.f,leftEnd-8),40));
-  for(int i=0;i<6;i++)ibtn(10+i*41-toolbarLeftOffset,6,34,28,ix_toolbar_0+i,lc[i],i==4?1:i==5?2:0,(i==3&&assetsOpen)||(i==4&&compactView));
-  endClip();toolbarLeftMax=std::max(0.f,6*41+10-leftEnd);
+  const int lc[]={Back,AddGeometry,Save,Assets,WorkspaceTab,NodeFocus};beginClip(dp(8,0,std::max(1.f,leftEnd-8),40));
+  for(int i=0;i<6;i++)if(i!=4)ibtn(10+i*41-toolbarLeftOffset,6,34,28,ix_toolbar_0+i,lc[i],i==4?1:i==5?2:0,(i==3&&assetsOpen)||(i==4&&uiEditor&&!playing));
+  {float x=10+4*41-toolbarLeftOffset;box(x,6,34,28,uiEditor?SEL:surfaceColor,BORDER);ctr(x,6,34,28,"UI",11,TEXT,1);hit(x,6,34,28,WorkspaceTab,uiEditor?0:1);}endClip();toolbarLeftMax=std::max(0.f,6*41+10-leftEnd);
   box(w/2-54,2,108,36,HEADER,BORDER,10);ibtn(w/2-50,6,32,28,ix_toolbar_6,Play,0,playing&&!paused,playing?WHITE:rgb(0x8fe0a8));ibtn(w/2-16,6,32,28,ix_toolbar_7,Pause,0,playing&&paused,playing?TEXT:rgb(0x979797));ibtn(w/2+18,6,32,28,ix_toolbar_8,Stop,0,!playing);
   beginClip(dp(rightStart,0,std::max(1.f,rightW),40));
   const int rc[]={Settings,Export,Undo,Redo,Duplicate,Diagnose,Console,Unported,ResetCam};float total=9*41-7;float x=rightStart+std::max(0.f,rightW-total)-toolbarOffset;
@@ -172,8 +172,10 @@
   assetsMax=std::max(0.f,ct+38+((idx+cols-1)/cols)*(tileH+5)-foot);endClip();rect(0,foot,w,24,HEADER);rect(0,foot,w,1,BORDER);txt(10,foot+7,"Pastas reais do projeto",10,MUTED);
  }
  void drawEditor(){beginUi();if(!compactView){R l=logical(dividerLeft),r=logical(dividerRight),b=logical(dividerBottom);rect(l.x,l.y,l.w,l.h,rgb(0x2c2c2c));rect(r.x,r.y,r.w,r.h,rgb(0x2c2c2c));rect(l.x+5,l.y+l.h/2-16,2,32,rgb(0x8e8e8e));rect(r.x+5,r.y+r.h/2-16,2,32,rgb(0x8e8e8e));if(assetsOpen){rect(b.x,b.y,b.w,b.h,rgb(0x2c2c2c));rect(b.w/2-20,b.y+6,40,2,rgb(0x8e8e8e));}
-  }drawToolbar();if(!compactView){drawHierarchy();drawInspector();}R v=logical(view);beginClip(view);
-  drawWorldLabels();drawGameUI();
+  }drawToolbar();if(!compactView){drawHierarchy();drawInspector();}R v=logical(view);
+  if(!playing){float y=v.y-28,w=v.w;beginClip(dp(v.x,y,w,28));rect(v.x,y,w,28,HEADER);float tab=std::min(84.f,std::max(40.f,(w-30)/2));box(v.x+2,y+2,tab-3,24,!uiEditor?SEL:surfaceColor,BORDER);ctr(v.x+2,y+2,tab-3,24,"Cena 3D",11,TEXT,1);hit(v.x+2,y+2,tab-3,24,WorkspaceTab,0);box(v.x+tab,y+2,tab-2,24,uiEditor?SEL:surfaceColor,BORDER);ctr(v.x+tab,y+2,tab-2,24,"UI 2D",11,TEXT,1);hit(v.x+tab,y+2,tab-2,24,WorkspaceTab,1);if(!uiEditor&&w>2*tab+30){btn(v.x+w-28,y+2,27,24,compactView?"−":"+",CompactView);}else if(uiEditor&&w>2*tab+88)txt(v.x+2*tab+8,y+8,"960 × 540",10,MUTED);endClip();}
+  if(uiEditor&&!playing){drawUICanvas();if(assetsOpen&&!compactView)drawAssets();return;}
+  beginClip(view);drawWorldLabels();if(playing)drawGameUI();
   if(!playing){const char* labels[]={"W","S","D"};int modes[]={0,2,1};for(int i=0;i<3;i++){float x=v.x+i*44;box(x+2,v.y+3,40,34,mode==modes[i]?rgb(0x4f5356):rgb(0x3c3c3c),rgb(0x262626),2);rect(x+3,v.y+4,38,1,rgb(0x606060));ctr(x,v.y,44,40,labels[i],12,WHITE,1);hit(x,v.y,44,40,SelectMode,modes[i]);}
    if(!sel()||!isLocked(*sel()))makeGizmo(true);
   }else{round(v.x+v.w-66,v.y+6,60,19,3,C{0,0,0,.55f});ctr(v.x+v.w-66,v.y+6,60,19,paused?"Pausado":"Game",11,WHITE);}
@@ -243,7 +245,7 @@
    case Back:backHome();return;
    case ComponentMenu:if(sel()&&!playing)modal=ComponentsBox;return;
    case AttachScript:if(sel()&&!playing)scriptPicker();return;
-   case AddGeometry:if(!playing){modal=Geometry;geometryOffset=0;geometryCategory=-1;geometryQuery.clear();geometryFold=(1<<1)|(1<<2)|(1<<5)|(1<<6)|(1<<7);}return;
+   case AddGeometry:if(!playing){modal=Geometry;geometryOffset=0;geometryCategory=uiEditor?1:-1;geometryQuery.clear();geometryFold=(1<<1)|(1<<2)|(1<<5)|(1<<6)|(1<<7);}return;
    case HierarchySearch:edit(20,hierarchyQuery);return;
    case HierarchyClear:hierarchyQuery.clear();hierarchyCategory=-1;hierarchyOffset=0;rootOpen=geoOpen=uiOpen=true;return;
    case HierarchyFilter:dropdown=210;choicePage=0;modal=ChoiceBox;return;
@@ -258,7 +260,8 @@
    case NodeLock:nodeLock();return;
    case NodeFocus:focusSelection();return;
    case NodeGroup:groupSelection();return;
-   case CompactView:compactView=!compactView;layout();return;
+   case CompactView:if(!uiEditor||playing){compactView=!compactView;layout();}return;
+   case WorkspaceTab:if(!playing)setUiEditor(arg!=0);return;
    case Save:message(playing?"Pare o Play para salvar":save()?"Cena salva":"Erro ao salvar");return;
    case Assets:assetsOpen=!assetsOpen;if(assetsOpen)refreshAssets();return;
    case Unported:modal=NotPorted;return;
@@ -286,7 +289,7 @@
    case Root:rootOpen=!rootOpen;return;
    case Geo:geoOpen=!geoOpen;return;
    case UIBranch:uiOpen=!uiOpen;return;
-   case UiNode:if(!playing){uiSelected=arg;selected=-1;envSelected=false;inspectorOffset=0;inspectorTab=0;}return;
+   case UiNode:if(!playing){setUiEditor(true);uiSelected=arg;selected=-1;envSelected=false;inspectorOffset=0;inspectorTab=0;}return;
    case UiDelete:deleteUI(arg);return;
    case UiFold:if(arg>=0&&arg<int(worldRoot.get("ui").a.size())){auto id=worldRoot.get("ui").a[arg].get("id").str();if(!foldedPanels.erase(id))foldedPanels.insert(id);}return;
    case UiParent:uiOpenChoice(220);return;
@@ -295,10 +298,10 @@
    case UiAction:uiOpenChoice(221+arg);return;
    case UiEdit:editUI(arg);return;
    case UiToggle:if(!playing){int i=aux?arg:uiSelected;auto&v=worldRoot["ui"].a;if(i>=0&&i<int(v.size())){checkpoint();v[i]["visible"]=!v[i].get("visible").boolean(true);dirty=true;}}return;
-   case Node:if(!playing&&arg>=0&&arg<int(objects.size())){uiSelected=-1;if(selected!=arg||envSelected){inspectorTab=0;inspectorOffset=0;}selected=arg;envSelected=false;}return;
+   case Node:if(!playing&&arg>=0&&arg<int(objects.size())){setUiEditor(false);uiSelected=-1;if(selected!=arg||envSelected){inspectorTab=0;inspectorOffset=0;}selected=arg;envSelected=false;}return;
    case NodeFold:if(arg>=0&&arg<int(objects.size())){auto id=objects[arg].uid;if(!collapsedParents.erase(id))collapsedParents.insert(id);}return;
    case DeleteNode:if(!playing){contextIndex=arg;modal=DeleteConfirm;}return;
-   case Environment:uiSelected=-1;envSelected=true;selected=-1;inspectorOffset=0;return;
+   case Environment:if(!playing)setUiEditor(false);uiSelected=-1;envSelected=true;selected=-1;inspectorOffset=0;return;
    case SelectMode:mode=arg;return;
    case EditName:if(modal==NewProject){keyboard=true;return;}if(sel()&&!playing)edit(1,sel()->name);return;
    case Section:sectionFold^=1<<arg;return;
@@ -345,7 +348,7 @@
    case TextureChoose:extraPicker(1,arg);break;
    case RemoveScript:removeScript(arg);break;
    case MaterialParam:edit(430+arg,num(o->raw.get(materialKey(arg)).number(materialDefault(arg))));break;
-   case MaterialFlag:{checkpoint();const char*k=arg?"receiveShadow":"castShadow";o->raw[k]=!o->raw.get(k).boolean(true);dirty=true;break;}
+   case MaterialFlag:{checkpoint();const char*k=arg==2?"doubleSided":arg==1?"receiveShadow":"castShadow";o->raw[k]=!o->raw.get(k).boolean(arg!=2);dirty=true;break;}
 case WorldFxValue:{auto f=worldFxField(arg);edit(250+arg,num(o->raw.get(f).number(worldFxDefault(arg))));break;}
    case WorldFxToggle:{const char*k=arg?"particlePlay":"particleLoop";checkpoint();o->raw[k]=!o->raw.get(k).boolean(true);dirty=true;break;}
    case CheckActive:checkpoint();o->visible=!o->visible;dirty=true;break;
@@ -372,10 +375,10 @@ case WorldFxValue:{auto f=worldFxField(arg);edit(250+arg,num(o->raw.get(f).numbe
    case KeyPlay:{auto&clips=o->raw.get("keyAnims").o;if(!clips.empty()){checkpoint();o->raw["keyAnimAuto"]=o->raw.get("keyAnimAuto").str().empty()?clips.begin()->first:"";dirty=true;}break;}
   }
  }
- void tap(float x,float y){Hit h=findHit(x,y);if(h.cmd!=No){dispatch(h);return;}if(modal||importing||parentPicker||home||playing)return;if(view.inside(x,y)){int best=-1;float score=D(24)*D(24);for(int i=0;i<int(objects.size());i++){if(objects[i].kind==2||!objects[i].visible)continue;float xx,yy;if(screen(objects[i].p,xx,yy)){float d=(x-xx)*(x-xx)+(y-yy)*(y-yy);if(d<score){score=d;best=i;}}}uiSelected=-1;selected=best;envSelected=false;inspectorOffset=0;}}
+ void tap(float x,float y){Hit h=findHit(x,y);if(h.cmd!=No){dispatch(h);return;}if(modal||importing||parentPicker||home||playing)return;if(view.inside(x,y)){if(uiEditor){uiSelected=-1;inspectorOffset=0;return;}int best=-1;float score=D(24)*D(24);for(int i=0;i<int(objects.size());i++){if(objects[i].kind==2||!objects[i].visible)continue;float xx,yy;if(screen(objects[i].p,xx,yy)){float d=(x-xx)*(x-xx)+(y-yy)*(y-yy);if(d<score){score=d;best=i;}}}uiSelected=-1;selected=best;envSelected=false;inspectorOffset=0;}}
  double monotonic(){timespec t{};clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec*1e-9;}
  bool inputEvent(AInputEvent*e){
-  if(AInputEvent_getType(e)==AINPUT_EVENT_TYPE_KEY){int k=AKeyEvent_getKeyCode(e);if(AKeyEvent_getAction(e)!=AKEY_EVENT_ACTION_UP)return false;if(k==AKEYCODE_BACK){if(keyboard){keyboard=false;if(modal==TextBox)closeOverlay();return true;}if(modal||importing||parentPicker){closeOverlay();return true;}if(compactView&&!home){compactView=false;layout();return true;}if(!home){backHome();return true;}return false;}
+  if(AInputEvent_getType(e)==AINPUT_EVENT_TYPE_KEY){int k=AKeyEvent_getKeyCode(e);if(AKeyEvent_getAction(e)!=AKEY_EVENT_ACTION_UP)return false;if(k==AKEYCODE_BACK){if(keyboard){keyboard=false;if(modal==TextBox)closeOverlay();return true;}if(modal||importing||parentPicker){closeOverlay();return true;}if(uiEditor&&!playing&&!home){setUiEditor(false);return true;}if(compactView&&!home){compactView=false;layout();return true;}if(!home){backHome();return true;}return false;}
 #ifdef __ANDROID__
    if(keyboard){if(k>=AKEYCODE_A&&k<=AKEYCODE_Z)keyInput('A'+k-AKEYCODE_A);else if(k>=AKEYCODE_0&&k<=AKEYCODE_9)keyInput('0'+k-AKEYCODE_0);else if(k==AKEYCODE_DEL)keyInput(8);else if(k==AKEYCODE_SPACE)keyInput(32);else if(k==AKEYCODE_ENTER)keyInput(13);else if(k==AKEYCODE_PERIOD)keyInput('.');else if(k==AKEYCODE_MINUS)keyInput('-');return true;}
 #endif
@@ -383,13 +386,13 @@ case WorldFxValue:{auto f=worldFxField(arg);edit(250+arg,num(o->raw.get(f).numbe
   if(AInputEvent_getType(e)!=AINPUT_EVENT_TYPE_MOTION||ratio<=0)return false;int act=AMotionEvent_getAction(e)&AMOTION_EVENT_ACTION_MASK;size_t n=AMotionEvent_getPointerCount(e);if(!n)return true;float x=AMotionEvent_getX(e,0)/ratio,y=AMotionEvent_getY(e,0)/ratio;
   if(act==AMOTION_EVENT_ACTION_DOWN){touchX=lastX=x;touchY=lastY=y;pressTime=monotonic();drag=false;pinch=0;pinching=false;dragGroup=dragAxis=gizmoAxis=-1;dragPanel=0;gestureVertical=false;editStarted=false;uiResize=false;uiDragging=-1;lookDrag=false;Hit h=findHit(x,y);inViewport=!home&&!modal&&!importing&&!parentPicker&&view.inside(x,y)&&h.cmd==No;
    if(modal==Geometry)dragPanel=9;else if(modal==SettingsBox)dragPanel=11;else if(modal||importing||parentPicker){}else if(home)dragPanel=8;else if(dividerLeft.inside(x,y))dragPanel=1;else if(dividerRight.inside(x,y))dragPanel=2;else if(assetsOpen&&!compactView&&dividerBottom.inside(x,y))dragPanel=3;else if(y<D(40)&&x<W/2-D(65))dragPanel=4;else if(y<D(40)&&x>W/2+D(65))dragPanel=5;else if(left.inside(x,y))dragPanel=6;else if(right.inside(x,y))dragPanel=7;else if(assetsOpen&&!compactView&&bottom.inside(x,y))dragPanel=10;
-   if(!home&&!modal&&!importing&&!parentPicker&&!playing&&sel()){
+   if(!home&&!modal&&!importing&&!parentPicker&&!playing&&!uiEditor&&sel()){
     if(h.cmd==Vec&&!isLocked(*sel())){dragGroup=h.arg;dragAxis=h.aux;}
     if(inViewport&&showGizmo&&sel()->visible&&!isLocked(*sel()))gizmoAxis=pickGizmo(x,y);
-   }}  if(act==AMOTION_EVENT_ACTION_DOWN&&inViewport&&gizmoAxis<0){uiDragging=pickUI(x,y);if(!playing&&uiSelected>=0){R r=uiScreen(uiSelected);if(fabsf(x-r.x-r.w)<=D(10)&&fabsf(y-r.y-r.h)<=D(10)){uiDragging=uiSelected;uiResize=true;}}if(uiDragging>=0){if(!playing){if(uiSelected!=uiDragging){inspectorTab=0;inspectorOffset=0;}uiSelected=uiDragging;selected=-1;envSelected=false;}else moveUI(x,y,0,0);}else if(playing)lookDrag=true;}
+   }}  if(act==AMOTION_EVENT_ACTION_DOWN&&inViewport&&gizmoAxis<0){uiDragging=pickUI(x,y);if(!playing&&uiEditor&&uiSelected>=0&&uiArea().inside(x,y)){R r=uiScreen(uiSelected);if(fabsf(x-r.x-r.w)<=D(10)&&fabsf(y-r.y-r.h)<=D(10)){uiDragging=uiSelected;uiResize=true;}}if(uiDragging>=0){if(!playing){if(uiSelected!=uiDragging){inspectorTab=0;inspectorOffset=0;}uiSelected=uiDragging;selected=-1;envSelected=false;}else moveUI(x,y,0,0);}else if(playing)lookDrag=true;}
 
   else if(act==AMOTION_EVENT_ACTION_POINTER_DOWN){drag=true;pinch=0;pinching=false;dragGroup=dragAxis=gizmoAxis=-1;}
-  else if(act==AMOTION_EVENT_ACTION_MOVE){if(n>=2&&inViewport&&playing){float x2=AMotionEvent_getX(e,1)/ratio,y2=AMotionEvent_getY(e,1)/ratio;if(uiDragging>=0)moveUI(x,y,x-lastX,y-lastY);if(pinching)fpsLook(x2-panX,y2-panY);panX=x2;panY=y2;pinching=true;drag=true;}else if(n>=2&&inViewport){float x2=AMotionEvent_getX(e,1)/ratio,y2=AMotionEvent_getY(e,1)/ratio;float d=hypotf(x-x2,y-y2),cx=(x+x2)/2,cy=(y+y2)/2;if(pinch>1&&d>1){panViewport(cx-panX,cy-panY);dist=clamp(dist*pinch/d,1.2,100);}panX=cx;panY=cy;pinch=d;pinching=true;drag=true;}else{
+  else if(act==AMOTION_EVENT_ACTION_MOVE){if(n>=2&&inViewport&&playing){float x2=AMotionEvent_getX(e,1)/ratio,y2=AMotionEvent_getY(e,1)/ratio;if(uiDragging>=0)moveUI(x,y,x-lastX,y-lastY);if(pinching)fpsLook(x2-panX,y2-panY);panX=x2;panY=y2;pinching=true;drag=true;}else if(n>=2&&inViewport&&uiEditor){drag=true;pinching=true;}else if(n>=2&&inViewport){float x2=AMotionEvent_getX(e,1)/ratio,y2=AMotionEvent_getY(e,1)/ratio;float d=hypotf(x-x2,y-y2),cx=(x+x2)/2,cy=(y+y2)/2;if(pinch>1&&d>1){panViewport(cx-panX,cy-panY);dist=clamp(dist*pinch/d,1.2,100);}panX=cx;panY=cy;pinch=d;pinching=true;drag=true;}else{
     float dx=(x-lastX)/U,dy=(y-lastY)/U;if(!drag&&fabsf(x-touchX)+fabsf(y-touchY)>D(4)){drag=true;gestureVertical=fabsf(y-touchY)>fabsf(x-touchX);}
     if(drag){
      if(dragPanel==1){hierarchyWidth=clamp(logical(left).w+dx,100,std::max(100.f,dw()-logical(right).w-174));layout();}
@@ -406,7 +409,7 @@ case WorldFxValue:{auto f=worldFxField(arg);edit(250+arg,num(o->raw.get(f).numbe
      else if(gizmoAxis>=0&&inViewport&&sel()&&!playing)dragGizmo(x-lastX,y-lastY);
      else if(inViewport&&uiDragging>=0)moveUI(x,y,x-lastX,y-lastY);
      else if(inViewport&&playing&&lookDrag)fpsLook(x-lastX,y-lastY);
-     else if(inViewport&&!pinching){yaw+=dx*.68f;pitch=clamp(pitch+dy*.54f,-65,85);}
+     else if(inViewport&&!pinching&&!uiEditor){yaw+=dx*.68f;pitch=clamp(pitch+dy*.54f,-65,85);}
     }}
    lastX=x;lastY=y;}
   else if(act==AMOTION_EVENT_ACTION_UP){if(dragPanel>=1&&dragPanel<=3&&drag)savePanelPrefs();if(!drag&&fabsf(x-touchX)+fabsf(y-touchY)<D(8)){auto h=findHit(x,y);if(monotonic()-pressTime>.48&&h.cmd==Open){contextIndex=h.arg;modal=ProjectContext;}else if(monotonic()-pressTime>.48&&h.cmd==Node){objectContext(h.arg);}else if(monotonic()-pressTime>.48&&h.cmd==HierarchyFilter){dropdown=211;choicePage=0;modal=ChoiceBox;}else if(uiDragging>=0&&inViewport){if(playing&&uiScreen(uiDragging).inside(x,y))activateUIButton(uiDragging);}else if(gizmoAxis<0)tap(x,y);}drag=false;pinch=0;uiDragging=-1;uiResize=false;joystickX=joystickY=0;uiPressed.clear();dragGroup=dragAxis=gizmoAxis=-1;dragPanel=0;}

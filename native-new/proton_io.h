@@ -38,7 +38,8 @@ inline bool safePath(const std::string&s){if(s.empty()||s.size()>512||s[0]=='/'|
 inline Bytes read(const std::string&p,size_t cap=64*1024*1024){std::ifstream f(p,std::ios::binary|std::ios::ate);if(!f)return {};auto n=f.tellg();if(n<=0||uint64_t(n)>cap)return {};Bytes b((size_t)n);f.seekg(0);if(!f.read((char*)b.data(),b.size()))return {};return b;}
 inline std::string asString(const Bytes&b){return std::string(b.begin(),b.end());}
 inline bool write(const std::string&p,const Bytes&b){std::error_code ec;std::filesystem::create_directories(std::filesystem::path(p).parent_path(),ec);std::ofstream f(p,std::ios::binary|std::ios::trunc);return (bool)f.write((const char*)b.data(),b.size());}
-inline bool atomic(const std::string&p,const std::string&s){Bytes b(s.begin(),s.end());if(!write(p+".tmp",b))return false;return rename((p+".tmp").c_str(),p.c_str())==0;}
+inline bool atomicBytes(const std::string&p,const Bytes&b){if(!write(p+".tmp",b))return false;if(rename((p+".tmp").c_str(),p.c_str())==0)return true;unlink((p+".tmp").c_str());return false;}
+inline bool atomic(const std::string&p,const std::string&s){Bytes b(s.begin(),s.end());return atomicBytes(p,b);}
 template<class B> inline uint32_t u32(const B&b,size_t o){if(o>b.size()||b.size()-o<4)throw std::runtime_error("ZIP/GLB truncado");return uint32_t(b[o])|uint32_t(b[o+1])<<8|uint32_t(b[o+2])<<16|uint32_t(b[o+3])<<24;}
 template<class B> inline uint16_t u16(const B&b,size_t o){if(o>b.size()||b.size()-o<2)throw std::runtime_error("ZIP truncado");return b[o]|uint16_t(b[o+1])<<8;}
 struct Entry{std::string name;uint32_t crc,packed,size,offset;uint16_t method,flags;};
