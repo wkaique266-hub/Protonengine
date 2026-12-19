@@ -115,31 +115,111 @@ inline bool rayBox(V3 origin,V3 direction,const Box&b,float&distance){
   if(fabsf(d)<1e-6f){if(p<lo||p>hi)return false;continue;}float x=(lo-p)/d,y=(hi-p)/d;if(x>y)std::swap(x,y);rayNear=std::max(rayNear,x);rayFar=std::min(rayFar,y);if(rayFar<rayNear)return false;}
  distance=rayNear;return true;
 }
-inline int findGrabTarget(const std::vector<Obj>&objects,size_t player,V3 origin,V3 direction,float strength){
- int best=-1;float distance=2.6f;
- for(size_t i=0;i<objects.size();i++){if(i==player||!collides(objects[player],objects[i]))continue;float t=distance;if(rayBox(origin,direction,colliderShape(objects[i]).box,t)){distance=t;best=int(i);}}
- if(best<0||objects[best].physics!="dynamic"||playerBody(objects[best])||pushSpeed(objects[best],strength,3.2f)<=0)return -1;
- return best;
+// Grab strength is a force budget. Sliding may be possible even where
+// lifting against gravity is not; the player slows to the object's pace.
+inline float dragSpeed(const Obj&o,float strength,float maxSpeed){
+ float net=strength/bodyMass(o)-9.81f*bodyFriction(o);
+ return net<=0?0:std::min(maxSpeed,sqrtf(net*1.5f));
 }
-inline void stepCharacter(std::vector<Obj>&objects,size_t player,V3 input,float dt,float groundHint,int grabbed=-1,V3 forward={}){
+inline bool grabCandidate(const Obj&p,const Obj&o,float strength){
+ return collides(p,o)&&o.physics=="dynamic"&&!playerBody(o)&&o.bodyMode!="characterbody"&&dragSpeed(o,strength,5)>0;
+}
+inline float grabRange(const Obj&p){return clamp(float(p.raw.get("grabRange").number(3.8)),1.5f,7);}
+inline bool grabVisible(const std::vector<Obj>&objects,size_t player,size_t target,V3 origin,V3 point){
+ V3 direction=point-origin;float dist=sqrtf(dot(direction,direction));if(dist<.001f)return true;direction=direction*(1.f/dist);
+ const auto&p=objects[player];
+ // Occluder must be in front of the target's own near surface.
+ float limit=dist;rayBox(origin,direction,colliderShape(objects[target]).box,limit);
+ for(size_t j=0;j<objects.size();j++)if(j!=player&&j!=target&&collides(p,objects[j])){float t=limit;if(rayBox(origin,direction,colliderShape(objects[j]).box,t)&&t<limit-.015f)return false;}
+ return true;
+}
+inline int findGrabTarget(const std::vector<Obj>&objects,size_t player,V3 origin,V3 direction,float strength){
+ const auto&p=objects[player];float range=grabRange(p);direction=unit(direction);
+ // Direct ray has priority. A narrow aim-assist cone helps touchscreen
+ // users reach the surface of nearby objects without selecting through walls.
+ int best=-1;float distance=range;
+ for(size_t i=0;i<objects.size();i++){if(i==player||!collides(p,objects[i]))continue;float t=distance;if(rayBox(origin,direction,colliderShape(objects[i]).box,t)){distance=t;best=int(i);}}
+ if(best>=0&&grabCandidate(p,objects[best],strength))return best;
+ int fallback=-1;float bestScore=1e9f;
+ for(size_t i=0;i<objects.size();i++){if(i==player||!grabCandidate(p,objects[i],strength))continue;Box b=colliderShape(objects[i]).box;
+  float t=clamp(dot(b.c-origin,direction),0,range);if(t<.12f)continue;V3 ray=origin+direction*t;
+  V3 close{clamp(ray.x,b.c.x-b.h.x,b.c.x+b.h.x),clamp(ray.y,b.c.y-b.h.y,b.c.y+b.h.y),clamp(ray.z,b.c.z-b.h.z,b.c.z+b.h.z)};
+  V3 d=close-ray,to=close-origin;float miss=sqrtf(dot(d,d)),dist=sqrtf(dot(to,to));if(dist>range||miss>.11f+.16f*t)continue;
+  float score=miss*3+dist*.13f;if(score>=bestScore||!grabVisible(objects,player,i,origin,close))continue;fallback=int(i);bestScore=score;
+ }return fallback;
+}
+struct GrabMotion{
+ float distance=0,height=0,aimY=0,blockedTime=0;
+ V3 releaseVelocity{};
+ bool lifting=false,blocked=false;
+};
+inline float grabMinDistance(const Obj&p,const Collider&c){
+ // Circumscribed horizontal radius keeps the grabbed object outside the
+ // capsule through a full yaw turn, even for a long rectangular box.
+ float r=c.kind==ColliderKind::Box?hypotf(c.box.h.x,c.box.h.z):c.radius;
+ return characterCapsule(p).radius+r+.12f;
+}
+inline void beginGrab(GrabMotion&g,const Obj&p,const Obj&o,V3 aim){
+ auto b=colliderShape(o);auto d=b.box.c-characterCapsule(p).c;g={};
+ float minimum=grabMinDistance(p,b);
+ g.distance=clamp(hypotf(d.x,d.z),minimum,std::max(minimum,grabRange(p)));
+ g.height=d.y;g.aimY=aim.y;
+}
+inline void moveGrab(std::vector<Obj>&objects,size_t player,size_t target,GrabMotion&g,V3 aim,float dt,float maxSpeed,float strength){
+ Obj&p=objects[player];Obj&o=objects[target];Collider c=colliderShape(o);auto cap=characterCapsule(p);
+ if(!grabCandidate(p,o,strength))return;
+ if(g.distance<=0)beginGrab(g,p,o,aim);
+ float minimum=grabMinDistance(p,c),distance=std::max(minimum,g.distance);
+ V3 rel=c.box.c-cap.c;
+ float radius=hypotf(rel.x,rel.z),angle=radius>.0001f?atan2f(rel.x,rel.z):atan2f(aim.x,aim.z);
+ float desired=hypotf(aim.x,aim.z)>.05f?atan2f(aim.x,aim.z):angle;
+ float diff=atan2f(sinf(desired-angle),cosf(desired-angle));
+ float v=dragSpeed(o,strength,maxSpeed*1.4f+.6f);
+ // Finite angular step follows the arc around the player instead of trying
+ // to cut through its capsule when yaw changes by 90 or 180 degrees.
+ float turn=clamp(diff,-v*dt/std::max(.2f,radius),v*dt/std::max(.2f,radius));
+ float targetRadius=radius+clamp(distance-radius,-v*dt,v*dt);
+ V3 targetPos=cap.c+V3{sinf(angle+turn)*targetRadius,0,cosf(angle+turn)*targetRadius};
+ V3 d=targetPos-c.box.c;float len=hypotf(d.x,d.z);if(len>v*dt&&len>0){d.x*=v*dt/len;d.z*=v*dt/len;}
+ // Light objects can be raised/lowered by the change in camera elevation.
+ // Heavy objects stay on their support and slide with both feet on the ground.
+ float liftAccel=strength/bodyMass(o)-9.81f;
+ float targetY=cap.c.y+g.height+(aim.y-g.aimY)*distance;
+ float liftSpeed=liftAccel>0?std::min(3.5f,sqrtf(liftAccel*1.4f)):0;
+ g.lifting=liftSpeed>0&&fabsf(aim.y-g.aimY)>.055f;
+ V3 requested{d.x,0,d.z},actual{};
+ if(liftSpeed>0)requested.y=clamp(targetY-c.box.c.y,-liftSpeed*dt,liftSpeed*dt);
+ // Axis sweeps include the player and every compatible solid. Process
+ // larger horizontal delta first to reduce corner snagging and floor sliding.
+ int first=fabsf(requested.x)>fabsf(requested.z)?0:2;
+ for(int a:{1,first,2-first}){
+  float delta=axis(requested,a);if(fabsf(delta)<1e-8f)continue;
+  delta=colliderSweep(colliderShape(o),colliderShape(p),a,delta);
+  axisRef(actual,a)=movePushBox(objects,target,player,a,delta);
+ }
+ float wanted=hypotf(hypotf(requested.x,requested.z),std::max(0.f,requested.y));float moved=hypotf(hypotf(actual.x,actual.z),std::max(0.f,actual.y));
+ g.blocked=wanted>.0001f&&moved<wanted*.3f;g.blockedTime=g.blocked?g.blockedTime+dt:std::max(0.f,g.blockedTime-3*dt);
+ V3 velocity=actual*(1.f/dt);g.releaseVelocity=g.releaseVelocity*.72f+velocity*.28f;
+ // The free solver has already applied gravity this tick. Prevent double
+ // horizontal integration; preserve falling velocity when not being lifted.
+ o.vel.x=o.vel.z=0;if(liftSpeed>0&&fabsf(actual.y)>1e-6f)o.vel.y=0;
+}
+inline void stepCharacter(std::vector<Obj>&objects,size_t player,V3 input,float dt,float groundHint,int grabbed=-1,V3 forward={},GrabMotion*carry=nullptr){
  Obj&p=objects[player];float speed=clamp(float(p.raw.get("playerSpeed").number(3.2)),.1f,20),strength=clamp(float(p.raw.get("pushForce").number(240)),0,5000);
  float n=hypotf(input.x,input.z);if(n>1)input=input*(1/n);
  // Keep motion bounded and independent of frame rate. Ground support is solved on Y.
  p.vel.x=input.x*speed;p.vel.z=input.z*speed;p.vel.y=std::max(-45.f,p.vel.y-9.81f*dt);
- if(grabbed>=0&&grabbed<int(objects.size())&&size_t(grabbed)!=player){
-  Obj&o=objects[grabbed];if(o.physics=="dynamic"&&collides(p,o)&&!playerBody(o)){
-   Box b=colliderShape(o).box;float extent=fabsf(forward.x)*b.h.x+fabsf(forward.z)*b.h.z;V3 target=p.p+forward*(characterCapsule(p).radius+extent+.22f);
-   V3 d=target-b.c;float v=pushSpeed(o,strength,speed);
-   if(hypotf(d.x,d.z)<3.2f&&v>0){for(int a:{0,2}){float delta=clamp(axis(d,a),-v*dt,v*dt);auto cap=characterCapsule(p); // do not pull an object through the controller
-     delta=colliderSweep(colliderShape(o),colliderShape(p),a,delta);
-     float moved=movePushBox(objects,size_t(grabbed),player,a,delta);axisRef(o.vel,a)=0;(void)moved;}}
-  }
+ bool holding=grabbed>=0&&grabbed<int(objects.size())&&size_t(grabbed)!=player&&grabCandidate(p,objects[grabbed],strength);
+ if(holding){float v=dragSpeed(objects[grabbed],strength,speed*1.4f+.6f);
+  // Keep movement slower than the available pull speed rather than breaking
+  // a grab immediately when a medium-weight object lags behind the player.
+  float scale=clamp(v*.80f/speed,.04f,1);p.vel.x*=scale;p.vel.z*=scale;
  }
  for(int a:{1,0,2}){
   float delta=axis(p.vel,a)*dt,allowed=delta;if(fabsf(delta)<1e-8f)continue;int hit=-1;Capsule cap=characterCapsule(p);
   for(size_t i=0;i<objects.size();i++){if(i==player||!collides(p,objects[i])||objects[i].raw.get("nativeTerrain").boolean(false))continue;float v=colliderSweep({ColliderKind::Round,{cap.c,{cap.radius,cap.segment+cap.radius,cap.radius}},cap.radius,cap.segment},colliderShape(objects[i]),a,allowed);if(fabsf(v)<fabsf(allowed)-1e-8f){allowed=v;hit=int(i);}}
   if(a!=1&&hit>=0&&objects[hit].physics=="dynamic"&&!playerBody(objects[hit])){
-   auto&o=objects[hit];float v=pushSpeed(o,strength,speed);
+   auto&o=objects[hit];float v=holding&&hit==grabbed?dragSpeed(o,strength,speed):pushSpeed(o,strength,speed);
    float request=clamp(delta-allowed,-v*dt,v*dt);
    float moved=movePushBox(objects,size_t(hit),player,a,request);
    if(fabsf(moved)>1e-7f){axisRef(o.vel,a)=moved/dt*.35f;allowed=delta;for(size_t i=0;i<objects.size();i++)if(i!=player&&collides(p,objects[i])&&!objects[i].raw.get("nativeTerrain").boolean(false))allowed=colliderSweep({ColliderKind::Round,{cap.c,{cap.radius,cap.segment+cap.radius,cap.radius}},cap.radius,cap.segment},colliderShape(objects[i]),a,allowed);}
@@ -147,4 +227,6 @@ inline void stepCharacter(std::vector<Obj>&objects,size_t player,V3 input,float 
   axisRef(p.p,a)+=allowed;if(fabsf(delta-allowed)>1e-6f)axisRef(p.vel,a)=0;
  }
  if(std::isfinite(groundHint)&&p.vel.y<=0){Capsule cap=characterCapsule(p);float foot=cap.c.y-cap.segment-cap.radius;if(foot<groundHint&&groundHint-foot<1.f){p.p.y+=groundHint-foot;p.vel.y=0;}}
+ if(holding){GrabMotion temporary;if(!carry){beginGrab(temporary,p,objects[grabbed],forward);temporary.distance=grabMinDistance(p,colliderShape(objects[grabbed]));carry=&temporary;}moveGrab(objects,player,size_t(grabbed),*carry,forward,dt,speed,strength);}
+
 }

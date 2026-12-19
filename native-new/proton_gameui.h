@@ -54,7 +54,7 @@
  else if(t=="slider")uiRuntime[uiDragging]=clamp((x-r.x)/r.w,0,1);else if(t=="touch"||t=="toucharea"){fpsLook(dx,dy);}else if(t=="button")uiPressed.insert(uiDragging);}
  int fpsBodyIndex()const{for(int i=0;i<int(objects.size());i++)if(playerBody(objects[i])&&objects[i].visible)return i;return -1;}
  int gameCameraIndex()const{int b=worldRoot.get("nativeFPS").boolean(false)?fpsBodyIndex():-1;if(b>=0)for(int i=0;i<int(objects.size());i++)if(objects[i].kind==7&&objects[i].visible&&objects[i].parent==objects[b].uid)return i;for(int i=0;i<int(objects.size());i++)if(objects[i].kind==7&&objects[i].visible)return i;return -1;}
- std::string grabbedUid;float playerEyeOffset=.75f;
+ std::string grabbedUid;GrabMotion grabMotion;float playerEyeOffset=.75f;
  int ensurePlayer(bool activate=false){
   if(!activate&&!worldRoot.get("nativeFPS").boolean(false))return -1;
   int b=fpsBodyIndex(),c=gameCameraIndex();
@@ -73,13 +73,20 @@
  }
  void activatePlayer(){if(home||playing)return;if(objects.size()+2>maxObjs){message("Limite de objetos");return;}checkpoint();int b=ensurePlayer(true);if(b<0)return;if(worldRoot.get("ui").a.empty()){addUI(0,false);addUI(2,false);addUI(8,false);}setUiEditor(false);selected=b;uiSelected=-1;inspectorTab=2;inspectorOffset=0;dirty=true;message("Player cápsula pronto · câmera filha");}
  void fpsLook(float dx,float dy){if(!worldRoot.get("nativeFPS").boolean(false))return;int c=gameCameraIndex(),b=fpsBodyIndex();if(c<0||b<0)return;auto before=states(objects);objects[b].rot.y-=dx*.15f/U;parentSync(objects,before);auto&cam=objects[c];cam.rot.y=objects[b].rot.y;cam.rot.x=clamp(cam.rot.x-dy*.15f/U,-85,85);}
- void toggleGrab(){if(!playing||paused)return;if(!grabbedUid.empty()){grabbedUid.clear();message("Objeto solto");return;}int b=fpsBodyIndex(),c=gameCameraIndex();if(b<0||c<0)return;auto&cam=objects[c];V3 dir=transform(typeRot(cam.kind,cam.rot),{0,0,-1});int i=findGrabTarget(objects,b,cam.p,dir,clamp(float(objects[b].raw.get("pushForce").number(240)),0,5000));if(i<0){message("Mire em um objeto dinâmico leve");return;}grabbedUid=objects[i].uid;message("Segurando "+objects[i].name);}
+ void releaseGrab(bool momentum=true){if(momentum&&!grabbedUid.empty())for(auto&o:objects)if(o.uid==grabbedUid&&o.physics=="dynamic"){o.vel.x=grabMotion.releaseVelocity.x*.45f;o.vel.z=grabMotion.releaseVelocity.z*.45f;o.vel.y=std::max(o.vel.y,grabMotion.releaseVelocity.y*.35f);break;}grabbedUid.clear();grabMotion={};}
+ void toggleGrab(){if(!playing||paused)return;if(!grabbedUid.empty()){releaseGrab();message("Objeto solto");return;}int b=fpsBodyIndex(),c=gameCameraIndex();if(b<0||c<0)return;auto&cam=objects[c];auto&p=objects[b];V3 dir=transform(typeRot(cam.kind,cam.rot),{0,0,-1});float strength=clamp(float(p.raw.get("pushForce").number(240)),0,5000);int i=findGrabTarget(objects,b,cam.p,dir,strength);if(i<0){message("Mire num corpo dinâmico ao alcance da sua força");return;}grabbedUid=objects[i].uid;beginGrab(grabMotion,p,objects[i],dir);message("Segurando "+objects[i].name+" · ande ou vire");}
  void fpsMove(float dt){
-  if(!worldRoot.get("nativeFPS").boolean(false))return;int b=fpsBodyIndex(),c=gameCameraIndex();if(b<0||c<0)return;auto&p=objects[b];auto&cam=objects[c];float y=p.rot.y*PI/180;V3 input{cosf(y)*joystickX+sinf(y)*joystickY,0,-sinf(y)*joystickX+cosf(y)*joystickY};V3 forward{-sinf(y),0,-cosf(y)};
+  if(!worldRoot.get("nativeFPS").boolean(false))return;int b=fpsBodyIndex(),c=gameCameraIndex();if(b<0||c<0)return;auto&p=objects[b];auto&cam=objects[c];float y=p.rot.y*PI/180;V3 input{cosf(y)*joystickX+sinf(y)*joystickY,0,-sinf(y)*joystickX+cosf(y)*joystickY};V3 forward=transform(typeRot(cam.kind,cam.rot),{0,0,-1});
   float ground=NAN;for(auto&q:objects)if(nativeTerrain(q)&&collides(p,q)){float h=nativeGround(q,p.p.x,p.p.z);if(std::isfinite(h))ground=std::isfinite(ground)?std::max(ground,h):h;}
-  int grab=-1;if(!grabbedUid.empty()){for(int i=0;i<int(objects.size());i++)if(objects[i].uid==grabbedUid){grab=i;break;}if(grab<0||!collides(p,objects[grab])||objects[grab].physics!="dynamic"||hypotf(objects[grab].p.x-p.p.x,objects[grab].p.z-p.p.z)>3.5f){grab=-1;grabbedUid.clear();}}
-  stepCharacter(objects,b,input,dt,ground,grab,forward);
-  if(p.p.y<-200){p.p.y=5;p.vel={};grabbedUid.clear();}
+  int grab=-1;if(!grabbedUid.empty()){for(int i=0;i<int(objects.size());i++)if(objects[i].uid==grabbedUid){grab=i;break;}
+   bool valid=grab>=0&&grabCandidate(p,objects[grab],clamp(float(p.raw.get("pushForce").number(240)),0,5000));
+   if(valid){auto c=colliderShape(objects[grab]);auto delta=c.box.c-characterCapsule(p).c;float horizontal=hypotf(delta.x,delta.z);
+    // Do not drop just because the object is large, the user turns, or a
+    // medium mass lags. Release only beyond a generous tether.
+    valid=horizontal<=std::max(grabMotion.distance+3.5f,grabMinDistance(p,c)+3.5f)&&fabsf(delta.y)<=8;
+   }if(!valid){grab=-1;releaseGrab(false);message("Objeto fora de alcance");}}
+  stepCharacter(objects,b,input,dt,ground,grab,forward,&grabMotion);
+  if(p.p.y<-200){p.p.y=5;p.vel={};releaseGrab(false);}
   // Camera follows through the normal parent-sync after every fixed step.
   (void)cam;
  }
