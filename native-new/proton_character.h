@@ -204,29 +204,93 @@ inline void moveGrab(std::vector<Obj>&objects,size_t player,size_t target,GrabMo
  // horizontal integration; preserve falling velocity when not being lifted.
  o.vel.x=o.vel.z=0;if(liftSpeed>0&&fabsf(actual.y)>1e-6f)o.vel.y=0;
 }
-inline void stepCharacter(std::vector<Obj>&objects,size_t player,V3 input,float dt,float groundHint,int grabbed=-1,V3 forward={},GrabMotion*carry=nullptr){
- Obj&p=objects[player];float speed=clamp(float(p.raw.get("playerSpeed").number(3.2)),.1f,20),strength=clamp(float(p.raw.get("pushForce").number(240)),0,5000);
+// Persistent controller state (runtime only; Stop restores the edited scene).
+struct CharacterMotion{
+ bool initialized=false,grounded=false,wantsCrouch=false,crouched=false,wantsSprint=false,sprinting=false;
+ float standingHeight=0,jumpBuffer=0,coyote=0,bobPhase=0,bobOffset=0,fovBoost=0;
+ V3 spawn{};
+};
+inline float walkSpeed(const Obj&o){return clamp(float(o.raw.get("playerSpeed").number(3.2)),.1f,20);}
+inline float jumpHeight(const Obj&o){return clamp(float(o.raw.get("playerJumpHeight").number(1.2)),.15f,5);}
+inline float sprintSpeed(const Obj&o){return clamp(float(o.raw.get("playerSprintSpeed").number(5.8)),.1f,20);}
+inline float crouchSpeed(const Obj&o){return clamp(float(o.raw.get("playerCrouchSpeed").number(1.55)),.1f,10);}
+inline float stepHeight(const Obj&o){return clamp(float(o.raw.get("playerStepHeight").number(.28)),0,.5f);}
+inline float cameraBob(const Obj&o){return clamp(float(o.raw.get("playerCameraBob").number(0)),0,.08f);}
+inline float moveToward(float from,float to,float amount){return from+clamp(to-from,-amount,amount);}
+inline Collider capsuleCollider(Capsule c){return {ColliderKind::Round,{c.c,{c.radius,c.segment+c.radius,c.radius}},c.radius,c.segment};}
+inline float characterSweep(const std::vector<Obj>&objects,size_t player,Collider shape,int a,float delta,int*hit=nullptr){
+ const Obj&p=objects[player];float allowed=delta;if(hit)*hit=-1;
+ for(size_t i=0;i<objects.size();i++){if(i==player||!collides(p,objects[i])||objects[i].raw.get("nativeTerrain").boolean(false))continue;
+  float v=colliderSweep(shape,colliderShape(objects[i]),a,allowed);if(fabsf(v)<fabsf(allowed)-1e-8f){allowed=v;if(hit)*hit=int(i);}
+ }return allowed;
+}
+inline bool supported(const std::vector<Obj>&objects,size_t player,float ground){
+ const Obj&p=objects[player];if(p.vel.y>.05f)return false;auto cap=characterCapsule(p);float foot=cap.c.y-cap.segment-cap.radius;
+ if(std::isfinite(ground)&&foot>=ground-.06f&&foot<=ground+.045f)return true;
+ return characterSweep(objects,player,capsuleCollider(cap),1,-.045f)>-.04499f;
+}
+inline void initCharacter(Obj&p,CharacterMotion&m){
+ m={};auto c=characterCapsule(p);m.standingHeight=2*(c.segment+c.radius);m.spawn=p.p;m.initialized=true;
+ if(!p.customCollider){p.customCollider=true;p.colSize={2*c.radius,m.standingHeight,2*c.radius};}
+}
+// Resize the capsule about its feet. Increasing height sweeps its upper
+// hemisphere through the ceiling first; release beneath a table is safe.
+inline float resizeCharacter(std::vector<Obj>&objects,size_t player,CharacterMotion&m,float dt){
+ auto&p=objects[player];auto c=characterCapsule(p);float height=2*(c.segment+c.radius),low=std::min(m.standingHeight,std::max(2*c.radius+.05f,m.standingHeight*.61f));
+ float desired=m.wantsCrouch?low:m.standingHeight;
+ float change=clamp(desired-height,-4.5f*dt,4.5f*dt);
+ if(change>0){Capsule top{c.c+V3{0,c.segment,0},c.radius,0};change=characterSweep(objects,player,capsuleCollider(top),1,change);}
+ if(fabsf(change)>1e-7f){p.colSize.y=height+change;p.p.y+=change*.5f;}
+ m.crouched=height+change<m.standingHeight-.015f;return change;
+}
+// Attempt a small step only on ground, onto a static obstacle. All three
+// legs (up, across, down) are swept; reject if no landing or head clearance.
+inline bool tryCharacterStep(std::vector<Obj>&objects,size_t player,int axisNumber,float delta,float blocked,float maxHeight){
+ if(maxHeight<.02f||fabsf(delta)<1e-6f)return false;auto&p=objects[player];auto cap=capsuleCollider(characterCapsule(p));
+ float up=characterSweep(objects,player,cap,1,maxHeight);
+ if(up<maxHeight-.0001f)return false;cap.box.c.y+=up;
+ float across=characterSweep(objects,player,cap,axisNumber,delta);
+ if(fabsf(across)<fabsf(delta)-.0001f||fabsf(across)<=fabsf(blocked)+.0005f)return false;axisRef(cap.box.c,axisNumber)+=across;
+ float drop=characterSweep(objects,player,cap,1,-up-.035f);
+ if(drop<=-up-.034f||up+drop<-.001f)return false;
+ p.p.y+=up+drop;axisRef(p.p,axisNumber)+=across;p.vel.y=0;return true;
+}
+inline void stepCharacter(std::vector<Obj>&objects,size_t player,V3 input,float dt,float groundHint,int grabbed=-1,V3 forward={},GrabMotion*carry=nullptr,CharacterMotion*motion=nullptr){
+ Obj&p=objects[player];float speed=walkSpeed(p),strength=clamp(float(p.raw.get("pushForce").number(240)),0,5000);
  float n=hypotf(input.x,input.z);if(n>1)input=input*(1/n);
- // Keep motion bounded and independent of frame rate. Ground support is solved on Y.
- p.vel.x=input.x*speed;p.vel.z=input.z*speed;p.vel.y=std::max(-45.f,p.vel.y-9.81f*dt);
  bool holding=grabbed>=0&&grabbed<int(objects.size())&&size_t(grabbed)!=player&&grabCandidate(p,objects[grabbed],strength);
- if(holding){float v=dragSpeed(objects[grabbed],strength,speed*1.4f+.6f);
-  // Keep movement slower than the available pull speed rather than breaking
-  // a grab immediately when a medium-weight object lags behind the player.
-  float scale=clamp(v*.80f/speed,.04f,1);p.vel.x*=scale;p.vel.z*=scale;
+ if(motion){
+  auto&m=*motion;if(!m.initialized)initCharacter(p,m);resizeCharacter(objects,player,m,dt);
+  m.grounded=supported(objects,player,groundHint);
+  m.coyote=m.grounded?.10f:std::max(0.f,m.coyote-dt);
+  if(m.jumpBuffer>0&&m.coyote>0&&!m.crouched){p.vel.y=sqrtf(2*9.81f*jumpHeight(p));m.jumpBuffer=0;m.coyote=0;m.grounded=false;}
+  else m.jumpBuffer=std::max(0.f,m.jumpBuffer-dt);
+  m.sprinting=m.wantsSprint&&!m.crouched&&!holding&&n>.15f;
+  speed=m.crouched?crouchSpeed(p):m.sprinting?sprintSpeed(p):walkSpeed(p);
+  if(holding){float v=dragSpeed(objects[grabbed],strength,speed*1.4f+.6f);speed*=clamp(v*.80f/speed,.04f,1);}
+  // Ground has quick acceleration/braking; air allows limited steering,
+  // keeping horizontal momentum when no direction is held.
+  float accel=(m.grounded?40.f:10.f)*dt;
+  if(m.grounded||n>.025f){p.vel.x=moveToward(p.vel.x,input.x*speed,accel);p.vel.z=moveToward(p.vel.z,input.z*speed,accel);}
+ }else{
+  p.vel.x=input.x*speed;p.vel.z=input.z*speed;
+  if(holding){float v=dragSpeed(objects[grabbed],strength,speed*1.4f+.6f);float scale=clamp(v*.80f/speed,.04f,1);p.vel.x*=scale;p.vel.z*=scale;}
  }
+ p.vel.y=std::max(-45.f,p.vel.y-9.81f*dt);
  for(int a:{1,0,2}){
   float delta=axis(p.vel,a)*dt,allowed=delta;if(fabsf(delta)<1e-8f)continue;int hit=-1;Capsule cap=characterCapsule(p);
-  for(size_t i=0;i<objects.size();i++){if(i==player||!collides(p,objects[i])||objects[i].raw.get("nativeTerrain").boolean(false))continue;float v=colliderSweep({ColliderKind::Round,{cap.c,{cap.radius,cap.segment+cap.radius,cap.radius}},cap.radius,cap.segment},colliderShape(objects[i]),a,allowed);if(fabsf(v)<fabsf(allowed)-1e-8f){allowed=v;hit=int(i);}}
+  allowed=characterSweep(objects,player,capsuleCollider(cap),a,delta,&hit);
   if(a!=1&&hit>=0&&objects[hit].physics=="dynamic"&&!playerBody(objects[hit])){
    auto&o=objects[hit];float v=holding&&hit==grabbed?dragSpeed(o,strength,speed):pushSpeed(o,strength,speed);
    float request=clamp(delta-allowed,-v*dt,v*dt);
    float moved=movePushBox(objects,size_t(hit),player,a,request);
    if(fabsf(moved)>1e-7f){axisRef(o.vel,a)=moved/dt*.35f;allowed=delta;for(size_t i=0;i<objects.size();i++)if(i!=player&&collides(p,objects[i])&&!objects[i].raw.get("nativeTerrain").boolean(false))allowed=colliderSweep({ColliderKind::Round,{cap.c,{cap.radius,cap.segment+cap.radius,cap.radius}},cap.radius,cap.segment},colliderShape(objects[i]),a,allowed);}
   }
-  axisRef(p.p,a)+=allowed;if(fabsf(delta-allowed)>1e-6f)axisRef(p.vel,a)=0;
+  if(a!=1&&hit>=0&&motion&&motion->grounded&&!holding&&objects[hit].physics!="dynamic"&&fabsf(delta-allowed)>1e-6f&&tryCharacterStep(objects,player,a,delta,allowed,stepHeight(p)*(motion->crouched?.55f:1.f)))continue;
+  axisRef(p.p,a)+=allowed;if(fabsf(delta-allowed)>1e-6f){if(a==1&&delta<0&&motion)motion->grounded=true;axisRef(p.vel,a)=0;}
  }
- if(std::isfinite(groundHint)&&p.vel.y<=0){Capsule cap=characterCapsule(p);float foot=cap.c.y-cap.segment-cap.radius;if(foot<groundHint&&groundHint-foot<1.f){p.p.y+=groundHint-foot;p.vel.y=0;}}
+ if(std::isfinite(groundHint)&&p.vel.y<=0){Capsule cap=characterCapsule(p);float foot=cap.c.y-cap.segment-cap.radius;if(foot<groundHint&&groundHint-foot<1.f){p.p.y+=groundHint-foot;p.vel.y=0;if(motion)motion->grounded=true;}}
+ if(motion){motion->grounded=supported(objects,player,groundHint);if(motion->grounded)motion->coyote=.10f;}
  if(holding){GrabMotion temporary;if(!carry){beginGrab(temporary,p,objects[grabbed],forward);temporary.distance=grabMinDistance(p,colliderShape(objects[grabbed]));carry=&temporary;}moveGrab(objects,player,size_t(grabbed),*carry,forward,dt,speed,strength);}
 
 }

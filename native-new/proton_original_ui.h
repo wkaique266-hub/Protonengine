@@ -11,7 +11,7 @@
  enum Cmd{No=0,New,Import,Open,Back,AddGeometry,Save,Assets,Unported,Play,Pause,Stop,Settings,Export,Undo,Redo,Duplicate,Diagnose,Console,ResetCam,
  Root,Geo,UIBranch,Node,DeleteNode,Environment,NodeFold,SelectMode,EditName,CheckActive,Section,Vec,ResetVec,Dropdown,Choose,ColorPick,PhysicsMask,Restitution,Layer,Parent,ParentRot,
  AnimClip,AnimPlay,AnimLoop,AnimSpeed,KeyClip,KeyPlay,ColliderCustom,ColliderValue,ChangeScalar,AssetFolder,AssetSearch,AssetModel,AssetImport,AssetStore,AssetView,Refresh,NewFolder,
- Close,Create,Template,Key,EditCommit,ImportItem,ImportRefresh,ImportPerm,ImportPage,ParentItem,ParentPage,GeomFold,GeomItem,ClearConsole,ContextRename,ContextDelete,ContextDuplicate,ProjectRename,ProjectDelete,ProjectBackup,Confirm,ToggleGizmo,ToggleSky,GraphDropdown,GraphToggle,EnvToggle,EnvValue,EnvColor,GraphicsScene,GraphicsCache,WorldFxValue,WorldFxToggle,UiNode,UiDelete,UiEdit,UiToggle,KeyBase,KeyTime,KeyRecord,KeyApply,KeyRestore,KeyLoop,KeyDelete,KeySelect,SkyImage,HierarchySearch,HierarchyClear,HierarchyFilter,HierarchyFold,NodeVisibility,NodeContext,NodeLock,NodeFocus,NodeGroup,InspectorTab,GeometrySearch,GeometryClear,GeometryFilter,GeometryTab,CompactView,UiFold,UiParent,UiMoveOrder,UiDuplicate,UiAction,AudioChoose,AudioPreview,AudioToggle,AudioValue,LabelEdit,LabelValue,BehaviorPick,BehaviorValue,TextureChoose,ComponentMenu,AttachScript,RemoveScript,MaterialParam,MaterialFlag,ProjectOptions,WorkspaceTab,SettingsTab,GraphicsWarm,GraphicsDiskClear,GraphicsStress,PlayerActivate,GrabObject,ImportUp,ImportRoot,ImportFolderAll,AssetUp,ImportExtraFile,PhysicsParam,PhysicsLab,HierarchyOrganize,HierarchyScroll,NazNew,NazFile,NazSave,NazValidate,NazBind,NazKey,NazKeyboard,NazOpenAttached,NazLinkEditor};
+ Close,Create,Template,Key,EditCommit,ImportItem,ImportRefresh,ImportPerm,ImportPage,ParentItem,ParentPage,GeomFold,GeomItem,ClearConsole,ContextRename,ContextDelete,ContextDuplicate,ProjectRename,ProjectDelete,ProjectBackup,Confirm,ToggleGizmo,ToggleSky,GraphDropdown,GraphToggle,EnvToggle,EnvValue,EnvColor,GraphicsScene,GraphicsCache,WorldFxValue,WorldFxToggle,UiNode,UiDelete,UiEdit,UiToggle,KeyBase,KeyTime,KeyRecord,KeyApply,KeyRestore,KeyLoop,KeyDelete,KeySelect,SkyImage,HierarchySearch,HierarchyClear,HierarchyFilter,HierarchyFold,NodeVisibility,NodeContext,NodeLock,NodeFocus,NodeGroup,InspectorTab,GeometrySearch,GeometryClear,GeometryFilter,GeometryTab,CompactView,UiFold,UiParent,UiMoveOrder,UiDuplicate,UiAction,AudioChoose,AudioPreview,AudioToggle,AudioValue,LabelEdit,LabelValue,BehaviorPick,BehaviorValue,TextureChoose,ComponentMenu,AttachScript,RemoveScript,MaterialParam,MaterialFlag,ProjectOptions,WorkspaceTab,SettingsTab,GraphicsWarm,GraphicsDiskClear,GraphicsStress,PlayerActivate,GrabObject,ImportUp,ImportRoot,ImportFolderAll,AssetUp,ImportExtraFile,PhysicsParam,PhysicsLab,HierarchyOrganize,HierarchyScroll,NazNew,NazFile,NazSave,NazValidate,NazBind,NazKey,NazKeyboard,NazOpenAttached,NazLinkEditor,PlayerJump,PlayerSprint,PlayerCrouch,PlayerParam,PlayerHudToggle};
  enum Modal{None=0,NewProject,Geometry,SettingsBox,ExportBox,ConsoleBox,ChoiceBox,ColorBox,ModelStore,TextBox,ProjectContext,ObjectContext,DeleteConfirm,NotPorted,ComponentsBox};
  #include "proton_gizmo.h"
  #include "proton_graphics_ui.h"
@@ -137,7 +137,7 @@
     numberRow(x+8,y,w-16,"Máscara",o->mask,PhysicsMask);smallNote(x+8,y,w-16,"Máscara bit: 1,2,4,8,16,32,64,128. 255=todas. Ambos os corpos devem permitir contato.");
     selectRow(x+8,y,w-16,"Body",o->physics=="none"?"Sem física":o->physics=="static"?"Estático":"Dinâmico",Dropdown,5);
     selectRow(x+8,y,w-16,"Collision",colliderLabel(*o),Dropdown,6);
-    numberRow(x+8,y,w-16,"Massa (kg)",bodyMass(*o),ChangeScalar,3);numberRow(x+8,y,w-16,"Atrito",bodyFriction(*o),PhysicsParam,0);numberRow(x+8,y,w-16,"Elasticidade",o->restitution,Restitution);if(playerBody(*o)){numberRow(x+8,y,w-16,"Força (N)",o->raw.get("pushForce").number(240),PhysicsParam,1);numberRow(x+8,y,w-16,"Velocidade (m/s)",o->raw.get("playerSpeed").number(3.2),PhysicsParam,2);smallNote(x+8,y,w-16,"Cápsula com câmera filha · objetos leves empurráveis; a câmera não é o corpo.");}
+    numberRow(x+8,y,w-16,"Massa (kg)",bodyMass(*o),ChangeScalar,3);numberRow(x+8,y,w-16,"Atrito",bodyFriction(*o),PhysicsParam,0);numberRow(x+8,y,w-16,"Elasticidade",o->restitution,Restitution);if(playerBody(*o)){numberRow(x+8,y,w-16,"Força (N)",o->raw.get("pushForce").number(240),PhysicsParam,1);numberRow(x+8,y,w-16,"Velocidade (m/s)",o->raw.get("playerSpeed").number(3.2),PhysicsParam,2);numberRow(x+8,y,w-16,"Pulo (m)",jumpHeight(*o),PlayerParam,0);numberRow(x+8,y,w-16,"Corrida (m/s)",sprintSpeed(*o),PlayerParam,1);numberRow(x+8,y,w-16,"Agachar (m/s)",crouchSpeed(*o),PlayerParam,2);numberRow(x+8,y,w-16,"Degrau (m)",stepHeight(*o),PlayerParam,3);numberRow(x+8,y,w-16,"Balanço (m)",cameraBob(*o),PlayerParam,4);rowCheck(x+8,y,w-16,"HUD FPP padrão",o->raw.get("playerHud").boolean(true),PlayerHudToggle);smallNote(x+8,y,w-16,"Cápsula com câmera filha · pulo, corrida, agachar. Balanço 0 = câmera estável.");}
     selectRow(x+8,y,w-16,"Modo do corpo",o->bodyMode=="characterbody"?"CharacterBody":"Rigidbody",Dropdown,7);
     if(o->collision!="none"){rowCheck(x+8,y,w-16,"Manual",o->customCollider,ColliderCustom);if(o->customCollider){for(int j=0;j<6;j++){const char* names[]={"Largura (m)","Altura (m)","Profund. (m)","Centro X","Centro Y","Centro Z"};numberRow(x+8,y,w-16,names[j],component(j<3?o->colSize:o->colOff,j%3),ColliderValue,j);}}}
     if(!playerBody(*o))smallNote(x+8,y,w-16,"Auto: esfera, cápsula e cilindro reais; cone e malha usam caixa aproximada. Cápsulas e cilindros verticais.");
@@ -174,7 +174,7 @@
   }drawToolbar();if(!compactView){drawHierarchy();drawInspector();}R v=logical(view);
   if(!playing)drawWorkspaceTabs(v);
   if(uiEditor&&!playing){drawUICanvas();if(assetsOpen&&!compactView)drawAssets();return;}
-  beginClip(view);drawWorldLabels();if(playing){drawGameUI();if(worldRoot.get("nativeFPS").boolean(false)&&fpsBodyIndex()>=0&&!paused){float x=v.x+v.w-120,y=v.y+v.h-48;btn(x,y,110,40,grabbedUid.empty()?"Pegar":"Soltar",GrabObject,0,!grabbedUid.empty());if(!grabbedUid.empty()){auto label=grabMotion.blockedTime>.2f?"Bloqueado":grabMotion.lifting?"Levantando":"Arrastando";round(x,y-23,110,20,3,C{0,0,0,.64f});ctr(x,y-23,110,20,label,11,grabMotion.blockedTime>.2f?rgb(0xefbf75):WHITE);}}}
+  beginClip(view);drawWorldLabels();if(playing){drawGameUI();drawFpsControls(v);}
   if(!playing){const char* labels[]={"W","S","D"};int modes[]={0,2,1};for(int i=0;i<3;i++){float x=v.x+i*44;box(x+2,v.y+3,40,34,mode==modes[i]?rgb(0x4f5356):rgb(0x3c3c3c),rgb(0x262626),2);rect(x+3,v.y+4,38,1,rgb(0x606060));ctr(x,v.y,44,40,labels[i],12,WHITE,1);hit(x,v.y,44,40,SelectMode,modes[i]);}
    if(!sel()||!isLocked(*sel()))makeGizmo(true);
   }else{round(v.x+v.w-66,v.y+6,60,19,3,C{0,0,0,.55f});ctr(v.x+v.w-66,v.y+6,60,19,paused?"Pausado":"Game",11,WHITE);}
@@ -239,7 +239,7 @@
  }
  const char* scalarName(int k){const char* a[]={"","intensity","range","mass","cameraFov","cameraNear","cameraFar"};return a[std::min(6,std::max(0,k))];}
  float scalarDefault(int k){const float a[]={0,1,10,1,60,.05f,300};return a[std::min(6,std::max(0,k))];}
- void applyEdit(){std::string val=editText;keyboard=false;modal=None;if(editKind==5){createNaz(val);return;}if(editKind==20){hierarchyQuery=editText;hierarchyOffset=0;return;}if(editKind==21){geometryQuery=editText;geometryOffset=0;modal=Geometry;return;}if(extendedEdit())return;if(editKind==280){try{keyTime=clamp(std::stof(editText),0,600);}catch(...){message("Tempo inválido");}return;}if(envEdit()||worldFxEdit()||applyUiEdit())return;if(editKind==2){assetQuery=val;assetsOffset=0;return;}if(editKind==3){if(val.empty()||!pio::safePath(val)||val.find('/')!=std::string::npos){message("Nome inválido");return;}std::string f=currentAssetDir()+"/"+val;std::error_code ec;std::filesystem::create_directories(f,ec);if(ec)message("Erro ao criar pasta");else{refreshAssets();message("Pasta criada");}return;}if(editKind==4){if(!val.empty()){pio::atomic(projectDir(contextIndex)+"/.name",val);readProjects();}return;}if(!sel()||playing)return;auto&o=*sel();if(editKind==1){if(!val.empty()){checkpoint();o.name=val;dirty=true;}return;}try{size_t end=0;float v=std::stof(val,&end);if(end!=val.size()||!std::isfinite(v))throw 0;checkpoint();if(editKind>=100&&editKind<=108){int j=editKind-100;auto before=states(objects);component(values(o,j/3),j%3)=clamp(v,j/3==2?.001f:-10000,10000);parentSync(objects,before);}else if(editKind==110)o.mask=std::max(0,std::min(255,int(v)));else if(editKind==111)o.restitution=clamp(v,0,1);else if(editKind==112)o.animSpeed=clamp(v,0,5);else if(editKind>=120&&editKind<126){int j=editKind-120;component(j<3?o.colSize:o.colOff,j%3)=j<3?clamp(v,.02f,1000):clamp(v,-1000,1000);}else if(editKind>=131&&editKind<=136){int k=editKind-130;v=k==4?clamp(v,20,140):k==5?clamp(v,.01,20):k==6?clamp(v,10,5000):k==3?clamp(v,.05f,100000):clamp(v,0,100000);o.raw[scalarName(k)]=double(v);}else if(editKind>=137&&editKind<=139){int k=editKind-137;o.raw[k==0?"friction":k==1?"pushForce":"playerSpeed"]=double(clamp(v,k==2?.1f:0,k==0?2:k==1?5000:20));}dirty=true;}catch(...){message("Valor inválido");}}
+ void applyEdit(){std::string val=editText;keyboard=false;modal=None;if(editKind==5){createNaz(val);return;}if(editKind==20){hierarchyQuery=editText;hierarchyOffset=0;return;}if(editKind==21){geometryQuery=editText;geometryOffset=0;modal=Geometry;return;}if(extendedEdit())return;if(editKind==280){try{keyTime=clamp(std::stof(editText),0,600);}catch(...){message("Tempo inválido");}return;}if(envEdit()||worldFxEdit()||applyUiEdit())return;if(editKind==2){assetQuery=val;assetsOffset=0;return;}if(editKind==3){if(val.empty()||!pio::safePath(val)||val.find('/')!=std::string::npos){message("Nome inválido");return;}std::string f=currentAssetDir()+"/"+val;std::error_code ec;std::filesystem::create_directories(f,ec);if(ec)message("Erro ao criar pasta");else{refreshAssets();message("Pasta criada");}return;}if(editKind==4){if(!val.empty()){pio::atomic(projectDir(contextIndex)+"/.name",val);readProjects();}return;}if(!sel()||playing)return;auto&o=*sel();if(editKind==1){if(!val.empty()){checkpoint();o.name=val;dirty=true;}return;}try{size_t end=0;float v=std::stof(val,&end);if(end!=val.size()||!std::isfinite(v))throw 0;checkpoint();if(editKind>=100&&editKind<=108){int j=editKind-100;auto before=states(objects);component(values(o,j/3),j%3)=clamp(v,j/3==2?.001f:-10000,10000);parentSync(objects,before);}else if(editKind==110)o.mask=std::max(0,std::min(255,int(v)));else if(editKind==111)o.restitution=clamp(v,0,1);else if(editKind==112)o.animSpeed=clamp(v,0,5);else if(editKind>=120&&editKind<126){int j=editKind-120;component(j<3?o.colSize:o.colOff,j%3)=j<3?clamp(v,.02f,1000):clamp(v,-1000,1000);}else if(editKind>=131&&editKind<=136){int k=editKind-130;v=k==4?clamp(v,20,140):k==5?clamp(v,.01,20):k==6?clamp(v,10,5000):k==3?clamp(v,.05f,100000):clamp(v,0,100000);o.raw[scalarName(k)]=double(v);}else if(editKind>=140&&editKind<=144){int k=editKind-140;o.raw[playerParamKey(k)]=double(playerParamClamp(k,v));}else if(editKind>=137&&editKind<=139){int k=editKind-137;o.raw[k==0?"friction":k==1?"pushForce":"playerSpeed"]=double(clamp(v,k==2?.1f:0,k==0?2:k==1?5000:20));}dirty=true;}catch(...){message("Valor inválido");}}
  void keyInput(int k){std::string&v=modal==NewProject?projectDraft:editText;if(k==13){if(modal==NewProject)keyboard=false;else applyEdit();return;}if(k==8){if(!v.empty()){size_t i=v.size()-1;while(i>0&&(static_cast<unsigned char>(v[i])&0xc0)==0x80)i--;v.resize(i);}}else if(k>=32&&k<127&&v.size()<60){if(editKind>=100&&(editKind<230||(editKind>=250&&editKind<281)||(editKind>=310&&editKind<=315)||(editKind>=400&&editKind<=402)||(editKind>=412&&editKind<=414)||(editKind>=420&&editKind<=421)||(editKind>=430&&editKind<=438))&&modal==TextBox&&((k<'0'||k>'9')&&k!='-'&&k!='.'))return;char c=char(k);if((editKind<100||editKind==410)&&c>='A'&&c<='Z'&&!v.empty()&&v.back()!=' ')c+=32;v+=c;}}
  void dispatch(Hit h){int cmd=h.cmd,arg=h.arg,aux=h.aux;if(cmd==No)return;
   switch(cmd){
@@ -284,7 +284,7 @@
    case Assets:assetsOpen=!assetsOpen;if(assetsOpen)refreshAssets();return;
    case Unported:modal=NotPorted;return;
    case Play:if(!playing)play();else {paused=false;audio.paused(false);}return;
-   case Pause:if(playing){paused=!paused;resetGameTouch();audio.paused(paused);}return;
+   case Pause:if(playing){paused=!paused;fpsMotion.jumpBuffer=0;resetGameTouch();audio.paused(paused);}return;
    case Stop:if(playing)play();return;
    case Settings:settingsOffset=0;modal=SettingsBox;return;
    case SettingsTab:settingsTab=std::max(0,std::min(3,arg));settingsOffset=0;return;
@@ -348,6 +348,9 @@
    case PlayerActivate:modal=None;activatePlayer();return;
    case PhysicsLab:modal=None;physicsLab();return;
    case GrabObject:toggleGrab();return;
+   case PlayerJump:requestPlayerJump();return;
+   case PlayerSprint:togglePlayerSprint();return;
+   case PlayerCrouch:togglePlayerCrouch();return;
    case ImportPerm:storagePermission();return;
    case ImportRefresh:scanImports();return;
    case ImportPage:if(importing)importPage=std::max(0,importPage+arg);else if(modal==ModelStore)assetPage=std::max(0,assetPage+arg);else if(modal==ChoiceBox)choicePage=std::max(0,std::min(std::max(0,(int(choiceItems().size())-1)/choiceRows()),choicePage+arg));return;
@@ -387,6 +390,8 @@ case WorldFxValue:{auto f=worldFxField(arg);edit(250+arg,num(o->raw.get(f).numbe
    case PhysicsMask:edit(110,std::to_string(o->mask));break;
    case Restitution:edit(111,num(o->restitution));break;
    case ChangeScalar:edit(130+arg,num(o->raw.get(scalarName(arg)).number(scalarDefault(arg))));break;
+   case PlayerParam:edit(140+arg,num(playerParamValue(*o,arg)));break;
+   case PlayerHudToggle:checkpoint();o->raw["playerHud"]=!o->raw.get("playerHud").boolean(true);dirty=true;break;
    case PhysicsParam:edit(137+arg,num(o->raw.get(arg==0?"friction":arg==1?"pushForce":"playerSpeed").number(arg==0?.45:arg==1?240:3.2)));break;
    case ColliderCustom:checkpoint();o->customCollider=!o->customCollider;dirty=true;break;
    case ColliderValue:edit(120+arg,num(component(arg<3?o->colSize:o->colOff,arg%3)));break;
@@ -410,15 +415,15 @@ case WorldFxValue:{auto f=worldFxField(arg);edit(250+arg,num(o->raw.get(f).numbe
  double monotonic(){timespec t{};clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec*1e-9;}
  // Android pointer IDs remain stable even when pointer indices are reordered.
  // Each finger owns its control until released, regardless of press order.
- enum class GameRole{Ignore,Joystick,Look,Slider,Button,Command};
+ enum class GameRole{Ignore,Joystick,Look,Slider,Button,Jump,Command};
  struct GameFinger{GameRole role=GameRole::Ignore;int ui=-1;Hit hit{};float x=0,y=0,startX=0,startY=0;bool moved=false;};
  std::map<int,GameFinger> gameFingers;int joystickFinger=-1,lookFinger=-1;bool fpsPreviousCompact=false;
  void resetGameTouch(){gameFingers.clear();joystickFinger=lookFinger=-1;joystickX=joystickY=0;uiPressed.clear();uiDragging=-1;lookDrag=false;}
  void gameDown(int id,float x,float y){
   if(gameFingers.count(id))return;GameFinger f;f.x=f.startX=x;f.y=f.startY=y;auto h=findHit(x,y);
-  if(h.cmd!=No){f.role=GameRole::Command;f.hit=h;}
+  if(h.cmd==PlayerJump){f.role=GameRole::Jump;requestPlayerJump();}else if(h.cmd!=No){f.role=GameRole::Command;f.hit=h;}
   else if(view.inside(x,y)){int i=pickUI(x,y);f.ui=i;auto type=i>=0?worldRoot.get("ui").a[i].get("type").str():"";
-   if(type=="button"){f.role=GameRole::Button;uiPressed.insert(i);}
+   if(type=="button"){if(worldRoot.get("ui").a[i].get("action").str()=="jump"){f.role=GameRole::Jump;requestPlayerJump();uiPressed.insert(i);}else{f.role=GameRole::Button;uiPressed.insert(i);}}
    else if(!paused&&type=="joystick"&&joystickFinger<0){f.role=GameRole::Joystick;joystickFinger=id;setJoystickAt(i,x,y);}
    else if(!paused&&type=="slider"){f.role=GameRole::Slider;auto r=uiScreen(i);uiRuntime[i]=clamp((x-r.x)/std::max(1.f,r.w),0,1);}
    else if(!paused&&type!="joystick"&&lookFinger<0){f.role=GameRole::Look;lookFinger=id;}
@@ -431,11 +436,12 @@ case WorldFxValue:{auto f=worldFxField(arg);edit(250+arg,num(o->raw.get(f).numbe
   else if(f.role==GameRole::Slider&&f.ui>=0&&uiVisible(f.ui)){auto r=uiScreen(f.ui);uiRuntime[f.ui]=clamp((x-r.x)/std::max(1.f,r.w),0,1);}
  }
  void gameUp(int id,float x,float y){auto it=gameFingers.find(id);if(it==gameFingers.end())return;GameFinger f=it->second;gameFingers.erase(it);if(id==joystickFinger){joystickFinger=-1;joystickX=joystickY=0;}if(id==lookFinger)lookFinger=-1;
+  if(f.role==GameRole::Jump&&f.ui>=0)uiPressed.erase(f.ui);
   if(f.role==GameRole::Button){uiPressed.erase(f.ui);if(!f.moved&&f.ui>=0&&uiVisible(f.ui)&&uiScreen(f.ui).inside(x,y))activateUIButton(f.ui);}
   else if(f.role==GameRole::Command&&!f.moved){auto h=findHit(x,y);if(h.cmd==f.hit.cmd&&h.arg==f.hit.arg&&h.aux==f.hit.aux){dispatch(h);if(!playing||paused||modal||importing||parentPicker)resetGameTouch();}}
  }
  bool gameMotion(AInputEvent*e,int raw,int act,size_t n){
-  if(act==AMOTION_EVENT_ACTION_CANCEL){resetGameTouch();return true;}
+  if(act==AMOTION_EVENT_ACTION_CANCEL){fpsMotion.jumpBuffer=0;resetGameTouch();return true;}
   if(!n)return true;
   if(act==AMOTION_EVENT_ACTION_MOVE){for(size_t i=0;i<n;i++)gameMove(AMotionEvent_getPointerId(e,i),AMotionEvent_getX(e,i)/ratio,AMotionEvent_getY(e,i)/ratio);return true;}
   size_t i=(unsigned(raw)>>8)&255;if(i>=n)i=0;
