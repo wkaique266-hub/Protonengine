@@ -47,10 +47,10 @@ inline float pushSpeed(const Obj&o,float strength,float maxSpeed){
  return net<=0?0:std::min(maxSpeed,net/(m*6.f));
 }
 inline bool rayBox(V3 origin,V3 direction,const Box&b,float&distance){
- float near=0,far=distance;
+ float rayNear=0,rayFar=distance;
  for(int a=0;a<3;a++){float p=axis(origin,a),d=axis(direction,a),lo=axis(b.c,a)-axis(b.h,a),hi=axis(b.c,a)+axis(b.h,a);
-  if(fabsf(d)<1e-6f){if(p<lo||p>hi)return false;continue;}float x=(lo-p)/d,y=(hi-p)/d;if(x>y)std::swap(x,y);near=std::max(near,x);far=std::min(far,y);if(far<near)return false;}
- distance=near;return true;
+  if(fabsf(d)<1e-6f){if(p<lo||p>hi)return false;continue;}float x=(lo-p)/d,y=(hi-p)/d;if(x>y)std::swap(x,y);rayNear=std::max(rayNear,x);rayFar=std::min(rayFar,y);if(rayFar<rayNear)return false;}
+ distance=rayNear;return true;
 }
 inline int findGrabTarget(const std::vector<Obj>&objects,size_t player,V3 origin,V3 direction,float strength){
  int best=-1;float distance=2.6f;
