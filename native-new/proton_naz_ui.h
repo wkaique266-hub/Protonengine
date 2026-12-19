@@ -65,7 +65,7 @@
   float w=dw(),h=dh()-y;rect(0,y,w,h,rgb(0x21272e));
   std::vector<std::string> rows=nazSymbols?std::vector<std::string>{"1234567890","{}[]();,.=+-","*/%<>!&|:_\"'"}:std::vector<std::string>{"1234567890","qwertyuiop","asdfghjkl","zxcvbnm"};float rh=(h-27)/rows.size();
   for(int i=0;i<int(rows.size());i++){float cw=std::min(58.f,(w-10)/rows[i].size()),x=(w-cw*rows[i].size())*.5f;for(int j=0;j<int(rows[i].size());j++){char k=rows[i][j];if(nazShift&&!nazSymbols&&k>='a'&&k<='z')k-=32;btn(x+j*cw+1,y+i*rh+1,cw-2,rh-2,std::string(1,k),NazKey,k);}}
-  const char* labels[]={"⇧","123 / ABC","Tab","←","→","↑","↓","Espaço","Back","Enter","OK"};int keys[]={1007,1006,9,1000,1001,1002,1003,32,8,13,1008};float widths[]={.065f,.13f,.075f,.064f,.064f,.064f,.064f,.19f,.09f,.105f,.089f};float x=1;
+  const char* labels[]={"Shift","123 / ABC","Tab","<",">","Up","Down","Espaço","Back","Enter","OK"};int keys[]={1007,1006,9,1000,1001,1002,1003,32,8,13,1008};float widths[]={.065f,.13f,.075f,.064f,.064f,.064f,.064f,.19f,.09f,.105f,.089f};float x=1;
   for(int i=0;i<11;i++){float cw=(w-2)*widths[i];btn(x,y+h-26,cw-2,24,labels[i],NazKey,keys[i],i==0&&nazShift);x+=cw;}
  }
  void drawNazCodeLine(int line,float x,float y,float w){
