@@ -27,8 +27,9 @@ inline J objectJson(const Obj&o){J j=o.raw;j["id"]=o.uid;j["name"]=o.name;j["typ
 struct Box{V3 c,h;};
 inline float axis(V3 v,int i){return i==0?v.x:i==1?v.y:v.z;}
 inline float& axisRef(V3&v,int i){return i==0?v.x:i==1?v.y:v.z;}
-inline Box bounds(const Obj&o){V3 local=o.kind==11?o.half:V3{.5f,o.kind==2?.015f:o.kind==4?1.f:.5f,.5f};V3 h{fabsf(o.s.x)*local.x,fabsf(o.s.y)*local.y,fabsf(o.s.z)*local.z},off{o.center.x*o.s.x,o.center.y*o.s.y,o.center.z*o.s.z};if(o.customCollider){h=o.colSize*.5f;off=o.colOff;}M r=rotate(o.rot);V3 ext{fabsf(r.m[0])*h.x+fabsf(r.m[4])*h.y+fabsf(r.m[8])*h.z,fabsf(r.m[1])*h.x+fabsf(r.m[5])*h.y+fabsf(r.m[9])*h.z,fabsf(r.m[2])*h.x+fabsf(r.m[6])*h.y+fabsf(r.m[10])*h.z};return {o.p+transform(r,off),ext};}
+inline Box bounds(const Obj&o){if(o.kind==4&&o.raw.get("nativePlayer").boolean(false)){float r=clamp(o.customCollider?std::min(o.colSize.x,o.colSize.z)*.5f:std::min(fabsf(o.s.x),fabsf(o.s.z))*.5f,.08f,4),h=clamp(o.customCollider?o.colSize.y*.5f:fabsf(o.s.y),r,8);return {o.p+(o.customCollider?transform(rotate({0,o.rot.y,0}),o.colOff):V3{}),{r,h,r}};}V3 local=o.kind==11?o.half:V3{.5f,o.kind==2?.015f:o.kind==4?1.f:.5f,.5f};V3 h{fabsf(o.s.x)*local.x,fabsf(o.s.y)*local.y,fabsf(o.s.z)*local.z},off{o.center.x*o.s.x,o.center.y*o.s.y,o.center.z*o.s.z};if(o.customCollider){h=o.colSize*.5f;off=o.colOff;}M r=rotate(o.rot);V3 ext{fabsf(r.m[0])*h.x+fabsf(r.m[4])*h.y+fabsf(r.m[8])*h.z,fabsf(r.m[1])*h.x+fabsf(r.m[5])*h.y+fabsf(r.m[9])*h.z,fabsf(r.m[2])*h.x+fabsf(r.m[6])*h.y+fabsf(r.m[10])*h.z};return {o.p+transform(r,off),ext};}
 inline bool physical(const Obj&o){return o.visible&&(o.kind<=5||o.kind==11||o.kind==15);}
+#include "proton_character.h"
 // Conservative XZ grid; large colliders and huge sweeps use the full list.
 struct PhysicsGrid{
  static constexpr float cell=4.f;struct Area{int x0,x1,z0,z1;bool large;};
@@ -56,11 +57,15 @@ struct PhysicsGrid{
  }
 };
 inline void stepPhysics(std::vector<Obj>&objects,float dt){
- std::vector<size_t> moving,colliders;moving.reserve(objects.size());colliders.reserve(objects.size());for(size_t i=0;i<objects.size();i++){auto&o=objects[i];if(!physical(o))continue;if(o.physics=="dynamic")moving.push_back(i);if(o.physics!="none"&&o.collision!="none")colliders.push_back(i);}if(moving.empty())return;
+ std::vector<size_t> moving,colliders;moving.reserve(objects.size());colliders.reserve(objects.size());for(size_t i=0;i<objects.size();i++){auto&o=objects[i];if(!physical(o))continue;if(o.physics=="dynamic"&&!playerBody(o))moving.push_back(i);if(o.collision!="none")colliders.push_back(i);}if(moving.empty())return;
  std::vector<Box> bb(objects.size());for(auto i:colliders)bb[i]=bounds(objects[i]);for(auto i:moving)if(objects[i].collision=="none")bb[i]=bounds(objects[i]);
  PhysicsGrid grid(objects.size());grid.all=std::move(colliders);grid.enabled=grid.all.size()>=48;for(auto i:grid.all)if(grid.enabled)grid.insert(i,bb[i]);std::vector<size_t> candidates;candidates.reserve(64);
- for(size_t i:moving){auto&o=objects[i];o.vel.y-=9.81f*dt;for(int a=0;a<3;a++){float delta=axis(o.vel,a)*dt,allowed=delta;Box b=bb[i];if(o.collision!="none"&&fabsf(delta)>1e-8)for(size_t k:grid.query(b,a,delta,candidates)){if(i==k)continue;auto&q=objects[k];if(!(o.mask&(1<<q.layer))||!(q.mask&(1<<o.layer)))continue;const Box&c=bb[k];bool overlap=true;for(int j=0;j<3;j++)if(j!=a&&fabsf(axis(b.c,j)-axis(c.c,j))>=axis(b.h,j)+axis(c.h,j)-.00001f)overlap=false;if(!overlap)continue;float d=axis(c.c,a)-axis(b.c,a),range=axis(c.h,a)+axis(b.h,a);if(delta>0&&d>=0){float gap=d-range;if(gap<allowed)allowed=std::max(0.f,gap);}if(delta<0&&d<=0){float gap=d+range;if(gap>allowed)allowed=std::min(0.f,gap);}}
- axisRef(o.p,a)+=allowed;axisRef(bb[i].c,a)+=allowed;if(fabsf(allowed-delta)>1e-6){float&v=axisRef(o.vel,a);float rest=o.bodyMode=="characterbody"?0:o.restitution;v=fabsf(v)<.8f?0:-v*rest;}}
+ for(size_t i:moving){auto&o=objects[i];o.vel.y=std::max(-80.f,o.vel.y-9.81f*dt);bool grounded=false;for(int a:{1,0,2}){float delta=axis(o.vel,a)*dt,allowed=delta;Box b=bb[i];size_t hit=objects.size();if(o.collision!="none"&&fabsf(delta)>1e-8)for(size_t k:grid.query(b,a,delta,candidates)){if(i==k)continue;auto&q=objects[k];if(!collides(o,q))continue;float v=boxSweep(b,bb[k],a,allowed);if(fabsf(v)<fabsf(allowed)-1e-8f){allowed=v;hit=k;}}
+ axisRef(o.p,a)+=allowed;axisRef(bb[i].c,a)+=allowed;if(hit<objects.size()&&fabsf(allowed-delta)>1e-7f){float&v=axisRef(o.vel,a);auto&q=objects[hit];float rest=o.bodyMode=="characterbody"?0:clamp(std::min(o.restitution,q.restitution),0,1);if(a==1&&delta<0)grounded=true;
+ if(a!=1&&q.physics=="dynamic"&&!playerBody(q)){float&w=axisRef(q.vel,a);float relative=v-w;if(relative*delta>0){float m=bodyMass(o),n=bodyMass(q),impulse=(1+rest)*relative/(1/m+1/n);v-=impulse/m;w+=impulse/n;}else v=0;}
+ else v=fabsf(v)<.8f?0:-v*rest;}}
+ if(grounded){float speed=hypotf(o.vel.x,o.vel.z),drop=9.81f*bodyFriction(o)*dt;if(speed>0){float factor=std::max(0.f,1-drop/speed);o.vel.x*=factor;o.vel.z*=factor;}}
+ else{float drag=std::max(0.f,1-.08f*dt);o.vel.x*=drag;o.vel.z*=drag;}
  if(o.collision!="none")grid.update(i,bb[i]);
  if(o.p.y<-10000||!std::isfinite(o.p.y)){o.p.y=-10000;o.vel={};}
  }}

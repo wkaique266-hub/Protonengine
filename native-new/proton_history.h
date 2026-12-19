@@ -34,7 +34,7 @@ inline Obj restoreSnapshotObject(const J&j){
  o.tint={float(t.at(0).number()),float(t.at(1).number()),float(t.at(2).number()),float(t.at(3).number())};o.raw=j.get("raw");return o;
 }
 struct Snapshot{
- std::vector<Obj> data;int nextId=1,selected=-1;J ui,environment;int uiIndex=-1;std::shared_ptr<HistoryFile> disk;
+ std::vector<Obj> data;int nextId=1,selected=-1;J ui,environment;int uiIndex=-1;bool nativeFPS=false;std::shared_ptr<HistoryFile> disk;
  size_t bytes()const{return disk?disk->size:0;}
  bool archive(const std::string&folder,size_t budget){
   if(disk||budget==0)return false;

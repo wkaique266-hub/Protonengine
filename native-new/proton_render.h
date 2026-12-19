@@ -10,7 +10,7 @@ struct RenderConfig {
  void load(const J&j){
 #define I(k,lo,hi) k=int(clamp(j.get(#k).number(k),lo,hi))
 #define B(k) k=j.get(#k).boolean(k)
- I(fps,0,200);I(resolution,25,150);I(texture,256,2048);I(shadow,0,2048);I(shadowDistance,14,80);I(reflect,50,200);I(aniso,0,8);I(historyMiB,96,512);I(reflectionHz,0,60);
+ I(fps,0,200);I(resolution,25,150);I(texture,256,2048);I(shadow,0,2048);I(shadowDistance,14,80);I(reflect,50,200);I(aniso,0,8);I(historyMiB,96,2048);I(reflectionHz,0,60);
  B(fpsDisplay);B(vsync);B(nearest);B(fb16);B(fakeShadow);B(reflection);B(mips);B(tex16);B(sky);B(clouds);B(planarWater);B(turboCloudCache);B(diskHistory);B(adaptiveFPS);B(advancedCulling);B(backfaceCulling);B(diskGeometry);B(compactModels);
 #undef I
 #undef B
@@ -73,7 +73,7 @@ struct DiskMeshCache{
  struct Record{uint64_t magic,key;uint32_t verts,parts,stride,metaStride,crc,reserved;};
  struct Part{uint32_t start,count;int32_t material,texIndex;uint32_t transparent;float rough,metal;V3 center,lo,hi;};
  static constexpr uint64_t magic=0x31314d48534e5450ULL;
- static constexpr size_t maxRecord=24u*1024*1024,maxFiles=1024,reserve=128u*1024*1024,frameWrites=12u*1024*1024;
+ static constexpr size_t maxRecord=24u*1024*1024,maxFiles=4096,reserve=256u*1024*1024,frameWrites=12u*1024*1024;
  struct Entry{size_t size;uint64_t stamp;};
  struct Read{std::unique_ptr<pio::MappedFile> file;Record header{};const unsigned char* meta=nullptr;const void* verts=nullptr;};
  std::string folder;std::map<uint64_t,Entry> files;size_t bytes=0,budget=0,writtenFrame=0;uint64_t stamp=0,hits=0,misses=0,writes=0,evicted=0,invalid=0,readBytes=0,writeBytes=0;bool enabled=true;
